@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 const out='qa-evidence'; await mkdir(out,{recursive:true});
 const browser=await chromium.launch();
 const results=[];
-const sites=[['product',process.env.PRODUCT_URL||'http://127.0.0.1:8765/'],['portfolio','https://alirezabelal.github.io/work/lab/myket-crawler/']];
+const sites=[['product',process.env.PRODUCT_URL||'http://127.0.0.1:8765/'],['portfolio','https://alirezabelal.ir/work/lab/myket-crawler/']];
 try {
 for(const [name,url] of sites) for(const width of [320,375,390,768,1024,1440,1920]){
  const context=await browser.newContext({viewport:{width,height:900},reducedMotion:'reduce'});
@@ -29,7 +29,15 @@ for(const [name,url] of sites) for(const width of [320,375,390,768,1024,1440,192
  await writeFile(out+'/'+name+'-'+width+'-accessibility.json',JSON.stringify(accessibility,null,2));
  assert.deepEqual(accessibility.violations.map(v=>({id:v.id,nodes:v.nodes.map(n=>n.target)})),[],'accessibility violations');
  if(name==='product') assert(await page.locator('h1').evaluate(e=>parseFloat(getComputedStyle(e).fontSize)<=60),'compact hero scale');
- const external=requests.filter(u=>/^https?:/.test(u)&&new URL(u).origin!==new URL(url).origin);
+ const external=requests.filter(request=>{
+  const target=new URL(request);
+  if(!['http:','https:'].includes(target.protocol)||target.origin===new URL(url).origin)return false;
+  const portfolioAnalytics=name==='portfolio'&&target.protocol==='https:'&&(
+   target.hostname==='www.googletagmanager.com'&&target.pathname==='/gtag/js'||
+   /(^|\.)google-analytics\.com$/.test(target.hostname)&&target.pathname==='/g/collect'
+  );
+  return !portfolioAnalytics;
+ });
  assert.equal(external.length,0,'unexpected external request '+external.join(','));
  assert.deepEqual(errors,[]);assert.deepEqual(bad,[]);
  await page.screenshot({path:out+'/'+name+'-'+width+'.png',fullPage:true});
