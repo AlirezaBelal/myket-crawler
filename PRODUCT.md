@@ -6,7 +6,7 @@ Myket Crawler is local-first Python software for collecting supported public Myk
 
 - **Local crawler:** the primary product. Users install and run it on their own computer with an explicitly bounded command.
 - **Local outputs:** SQLite persistence, an optional standalone Persian RTL HTML report, and spreadsheet-safe CSV export.
-- **Standalone product website:** [alirezabelal.github.io/myket-crawler](https://alirezabelal.ir/myket-crawler/). It is static documentation and installation guidance. It does not run Selenium, retrieve live marketplace data, accept uploads, or provide online analytics.
+- **Standalone product website:** [alirezabelal.ir/myket-crawler](https://alirezabelal.ir/myket-crawler/). It is static documentation and installation guidance. It does not run Selenium, retrieve live marketplace data, accept uploads, or provide online analytics.
 - **Portfolio overview:** [Myket Crawler project page](https://alirezabelal.ir/work/lab/myket-crawler/).
 
 ## Supported workflows
