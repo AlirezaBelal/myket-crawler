@@ -27,7 +27,7 @@ jobs:
       - name: Test production product website after release
         if: github.event_name != 'pull_request'
         env:
-          PRODUCT_URL: https://alirezabelal.github.io/myket-crawler/
+          PRODUCT_URL: https://alirezabelal.ir/myket-crawler/
         run: |
           node tests/product-visual-qa.mjs
       - name: Preserve Chromium screenshots and results

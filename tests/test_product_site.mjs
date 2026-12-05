@@ -12,7 +12,7 @@ const illustration = await readFile(path.join(root, 'assets', 'crawler-workflow.
 
 test('product site positions the local crawler accurately', () => {
   assert.match(html, /<title>Myket Crawler — Local Android app research<\/title>/);
-  assert.match(html, /rel="canonical" href="https:\/\/alirezabelal\.github\.io\/myket-crawler\/"/);
+  assert.match(html, /rel="canonical" href="https:\/\/alirezabelal\.ir\/myket-crawler\/"/);
   assert.match(html, /Python and Selenium crawler/);
   assert.match(html, /does not crawl Myket or process datasets/);
   assert.match(html, /workflow illustration · not a live crawl or product screenshot/i);

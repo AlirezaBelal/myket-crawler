@@ -2,7 +2,7 @@
 
 **A local Python and Selenium tool for collecting permitted public Myket app metadata into SQLite.**
 
-[Product website](https://alirezabelal.github.io/myket-crawler/) · [Source repository](https://github.com/AlirezaBelal/myket-crawler) · [Portfolio overview](https://alirezabelal.github.io/work/lab/myket-crawler/) · [راهنمای سریع فارسی](QUICKSTART.fa.md)
+[Product website](https://alirezabelal.ir/myket-crawler/) · [Source repository](https://github.com/AlirezaBelal/myket-crawler) · [Portfolio overview](https://alirezabelal.ir/work/lab/myket-crawler/) · [راهنمای سریع فارسی](QUICKSTART.fa.md)
 
 Myket Crawler runs on your computer. It is an independent project, not an official Myket service. The hosted product website documents the software; it does not run a crawler, accept datasets, or connect to the marketplace.
 

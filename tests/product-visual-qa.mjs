@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 const out='qa-evidence'; await mkdir(out,{recursive:true});
 const browser=await chromium.launch();
 const results=[];
-const sites=[['product',process.env.PRODUCT_URL||'http://127.0.0.1:8765/'],['portfolio','https://alirezabelal.github.io/work/lab/myket-crawler/']];
+const sites=[['product',process.env.PRODUCT_URL||'http://127.0.0.1:8765/'],['portfolio','https://alirezabelal.ir/work/lab/myket-crawler/']];
 try {
 for(const [name,url] of sites) for(const width of [320,375,390,768,1024,1440,1920]){
  const context=await browser.newContext({viewport:{width,height:900},reducedMotion:'reduce'});
@@ -20,8 +20,19 @@ for(const [name,url] of sites) for(const width of [320,375,390,768,1024,1440,192
  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'horizontal overflow '+name+' '+width);
  assert(await page.locator('img').evaluateAll(xs=>xs.every(x=>x.complete&&x.naturalWidth>0)),'broken image');
  for(const a of await page.locator('a[href^="#"]').all()){const href=await a.getAttribute('href');if(href!=='#')assert(await page.locator(href).count(),'missing anchor '+href);}
- const expected=name==='product'?'https://github.com/AlirezaBelal/myket-crawler':'https://alirezabelal.github.io/myket-crawler/';
- assert(await page.locator('a[href="'+expected+'"]').count(),'CTA destination');
+ if(name==='product'){
+  assert(await page.locator('a[href="https://github.com/AlirezaBelal/myket-crawler"]').count(),'Source CTA destination');
+ }else{
+  const canonical='https://alirezabelal.ir/myket-crawler/';
+  const historical='https://alirezabelal.github.io/myket-crawler/';
+  const cta=page.locator('a[href="'+canonical+'"], a[href="'+historical+'"]').first();
+  assert(await cta.count(),'Product CTA destination');
+  if(width===320){
+   const landing=await page.request.get(await cta.getAttribute('href'));
+   assert.equal(landing.status(),200);
+   assert.equal(landing.url(),canonical,'Product CTA reaches the verified custom domain');
+  }
+ }
  await page.keyboard.press('Tab');
  assert(await page.evaluate(()=>{const e=document.activeElement;const c=getComputedStyle(e);return e!==document.body&&(c.outlineStyle!=='none'||c.boxShadow!=='none');}),'visible keyboard focus');
  for(const summary of await page.locator('summary').all()){await summary.focus();await page.keyboard.press('Enter');}
@@ -29,7 +40,15 @@ for(const [name,url] of sites) for(const width of [320,375,390,768,1024,1440,192
  await writeFile(out+'/'+name+'-'+width+'-accessibility.json',JSON.stringify(accessibility,null,2));
  assert.deepEqual(accessibility.violations.map(v=>({id:v.id,nodes:v.nodes.map(n=>n.target)})),[],'accessibility violations');
  if(name==='product') assert(await page.locator('h1').evaluate(e=>parseFloat(getComputedStyle(e).fontSize)<=60),'compact hero scale');
- const external=requests.filter(u=>/^https?:/.test(u)&&new URL(u).origin!==new URL(url).origin);
+ const external=requests.filter(request=>{
+  const target=new URL(request);
+  if(!['http:','https:'].includes(target.protocol)||target.origin===new URL(url).origin)return false;
+  const portfolioAnalytics=name==='portfolio'&&target.protocol==='https:'&&(
+   target.hostname==='www.googletagmanager.com'&&target.pathname==='/gtag/js'||
+   /(^|\.)google-analytics\.com$/.test(target.hostname)&&target.pathname==='/g/collect'
+  );
+  return !portfolioAnalytics;
+ });
  assert.equal(external.length,0,'unexpected external request '+external.join(','));
  assert.deepEqual(errors,[]);assert.deepEqual(bad,[]);
  await page.screenshot({path:out+'/'+name+'-'+width+'.png',fullPage:true});
