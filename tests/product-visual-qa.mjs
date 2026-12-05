@@ -20,8 +20,19 @@ for(const [name,url] of sites) for(const width of [320,375,390,768,1024,1440,192
  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'horizontal overflow '+name+' '+width);
  assert(await page.locator('img').evaluateAll(xs=>xs.every(x=>x.complete&&x.naturalWidth>0)),'broken image');
  for(const a of await page.locator('a[href^="#"]').all()){const href=await a.getAttribute('href');if(href!=='#')assert(await page.locator(href).count(),'missing anchor '+href);}
- const expected=name==='product'?'https://github.com/AlirezaBelal/myket-crawler':'https://alirezabelal.github.io/myket-crawler/';
- assert(await page.locator('a[href="'+expected+'"]').count(),'CTA destination');
+ if(name==='product'){
+  assert(await page.locator('a[href="https://github.com/AlirezaBelal/myket-crawler"]').count(),'Source CTA destination');
+ }else{
+  const canonical='https://alirezabelal.ir/myket-crawler/';
+  const historical='https://alirezabelal.github.io/myket-crawler/';
+  const cta=page.locator('a[href="'+canonical+'"], a[href="'+historical+'"]').first();
+  assert(await cta.count(),'Product CTA destination');
+  if(width===320){
+   const landing=await page.request.get(await cta.getAttribute('href'));
+   assert.equal(landing.status(),200);
+   assert.equal(landing.url(),canonical,'Product CTA reaches the verified custom domain');
+  }
+ }
  await page.keyboard.press('Tab');
  assert(await page.evaluate(()=>{const e=document.activeElement;const c=getComputedStyle(e);return e!==document.body&&(c.outlineStyle!=='none'||c.boxShadow!=='none');}),'visible keyboard focus');
  for(const summary of await page.locator('summary').all()){await summary.focus();await page.keyboard.press('Enter');}
