@@ -55,12 +55,21 @@ jobs:
           SITE_URL: ${{ steps.deployment.outputs.page_url }}
         run: |
           set -eu
-          test "$SITE_URL" = "https://alirezabelal.github.io/myket-crawler/"
+          case "$SITE_URL" in
+            https://alirezabelal.github.io/myket-crawler/|https://alirezabelal.ir/myket-crawler/) ;;
+            *) echo "Unexpected Pages deployment URL: $SITE_URL" >&2; exit 1 ;;
+          esac
           response_file="$(mktemp)"
           trap 'rm -f "$response_file"' EXIT
-          curl --fail --silent --show-error --location --retry 6 --retry-all-errors --retry-delay 5 --max-time 30 "$SITE_URL" --output "$response_file"
+          effective_url="$(curl --fail --silent --show-error --location --retry 6 --retry-all-errors --retry-delay 5 --max-time 30 "$SITE_URL" --output "$response_file" --proto-redir "=https" --write-out "%{url_effective}")"
+          case "$effective_url" in
+            https://alirezabelal.github.io/myket-crawler/|https://alirezabelal.ir/myket-crawler/) ;;
+            *) echo "Unexpected Pages response URL: $effective_url" >&2; exit 1 ;;
+          esac
           grep -Fq '<title>Myket Crawler — Local Android app research</title>' "$response_file"
           grep -Fq 'You run the crawler yourself.' "$response_file"
           for asset in styles.css assets/myket-mark.svg assets/crawler-workflow.svg; do
-            curl --fail --silent --show-error --location --retry 6 --retry-all-errors --retry-delay 5 --max-time 30 "${SITE_URL}${asset}" --output /dev/null
+            asset_url="${effective_url}${asset}"
+            asset_effective_url="$(curl --fail --silent --show-error --location --retry 6 --retry-all-errors --retry-delay 5 --max-time 30 "$asset_url" --proto-redir "=https" --output /dev/null --write-out "%{url_effective}")"
+            test "$asset_effective_url" = "$asset_url"
           done
