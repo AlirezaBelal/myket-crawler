@@ -269,3 +269,10 @@ td small { display:block; color:var(--muted); }
 
 .topbar .icon-button { width:44px; height:44px; }
 .local-data-tools input[type=file] { min-height:44px; }
+
+.local-data-tools { margin-block:12px; }
+@media (max-width:760px) {
+  .report-columns { gap:10px; }
+  .content { padding-inline:12px; }
+  .analysis-grid { gap:8px; }
+}
