@@ -2,13 +2,9 @@ name: Offline browser visual QA
 
 on:
   pull_request:
-    paths:
-      - "src/local_report.py"
-      - "src/report_template.html"
-      - "src/report_style.css"
-      - "src/report_interactions.js"
-      - "tests/visual_qa.py"
-      - ".github/workflows/visual-qa.yml"
+    branches: [master]
+  push:
+    branches: [master]
   workflow_dispatch:
 
 permissions:

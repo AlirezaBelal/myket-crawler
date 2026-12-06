@@ -75,6 +75,7 @@ def build_parser() -> argparse.ArgumentParser:
 def run_crawler(args) -> int:
     # Selenium is an optional dependency for offline demo/report/CSV commands.
     from crawler import DEFAULT_NAVIGATION_BUDGET, MyketCrawler
+    from selenium.common.exceptions import WebDriverException
 
     requested_budget = getattr(args, "max_navigations", None)
     max_navigations = (
@@ -82,15 +83,22 @@ def run_crawler(args) -> int:
         else DEFAULT_NAVIGATION_BUDGET
     )
     sections = ("apps", "games") if args.section == "all" else (args.section,)
-    crawler = MyketCrawler(
-        args.db,
-        headless=not args.headful,
-        max_apps=args.max_apps,
-        category_limit=args.category_limit,
-        subcategory_limit=args.subcategory_limit,
-        max_navigations=max_navigations,
-    )
+    try:
+        crawler = MyketCrawler(
+            args.db,
+            headless=not args.headful,
+            max_apps=args.max_apps,
+            category_limit=args.category_limit,
+            subcategory_limit=args.subcategory_limit,
+            max_navigations=max_navigations,
+        )
+    except KeyboardInterrupt:
+        return 130
+    except WebDriverException:
+        print("Browser startup failed.", file=sys.stderr)
+        return 2
     interrupted = False
+    cleanup_failed = False
     try:
         stats = crawler.crawl(sections)
     except KeyboardInterrupt:
@@ -98,7 +106,11 @@ def run_crawler(args) -> int:
         print("Interrupted; all previously saved SQLite data is preserved.")
         stats = crawler.stats
     finally:
-        crawler.close()
+        try:
+            crawler.close()
+        except WebDriverException:
+            print("Browser shutdown failed.", file=sys.stderr)
+            cleanup_failed = True
 
     print(
         "== Crawl summary == "
@@ -109,6 +121,8 @@ def run_crawler(args) -> int:
     )
     if interrupted:
         return 130
+    if cleanup_failed:
+        return 1
     if crawler.budget_exhausted:
         print("Navigation budget reached; saved records are intact.", file=sys.stderr)
         return 1

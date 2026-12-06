@@ -69,17 +69,39 @@ def parse_rating(value: str) -> Optional[float]:
     return float(rating) if 0 <= rating <= 5 else None
 
 
-def parse_price(value: str) -> Optional[int]:
+class PriceObservation(NamedTuple):
+    amount: Optional[int]
+    currency: Optional[str]
+    kind: str
+
+    @property
+    def legacy_toman(self) -> Optional[int]:
+        if self.currency in {"IRT", "free"}:
+            return self.amount
+        if self.currency == "IRR" and self.amount % 10 == 0:
+            return self.amount // 10
+        return None
+
+
+def parse_price_observation(value: str) -> PriceObservation:
     text = normalize_digits(value).strip()
+    if not text or text.casefold() in {"نامشخص", "n/a", "—"}:
+        return PriceObservation(None, None, "unknown")
     if text == "رایگان":
-        return 0
+        return PriceObservation(0, "free", "exact")
     match = re.fullmatch(r"(.+?)\s+(تومان|ریال)", text)
     if not match:
-        return None
+        kind = "unknown-unit" if parse_integer(text) is not None else "invalid"
+        return PriceObservation(None, None, kind)
     amount = parse_integer(match[1])
-    if amount is None or match[2] == "تومان":
-        return amount
-    return amount // 10 if amount % 10 == 0 else None
+    if amount is None:
+        return PriceObservation(None, None, "invalid")
+    return PriceObservation(amount, "IRT" if match[2] == "تومان" else "IRR", "exact")
+
+
+def parse_price(value: str) -> Optional[int]:
+    """Compatibility projection into the integer-toman legacy column."""
+    return parse_price_observation(value).legacy_toman
 
 
 def parse_last_update_to_epoch(value: str) -> Optional[int]:
@@ -124,12 +146,24 @@ def create_app_details_from_html(driver, url: str) -> AppDetails:
 
     author_name = _detail_text(driver, "سازنده")
     download = parse_download_count(_detail_text(driver, "تعداد دانلود"))
-    average_score = parse_rating(_detail_text(driver, "امتیاز"))
-    comment_count = parse_integer(_detail_text(driver, "تعداد نظرات"))
+    raw_score = _detail_text(driver, "امتیاز")
+    raw_comments = _detail_text(driver, "تعداد نظرات")
+    average_score = parse_rating(raw_score)
+    comment_count = parse_integer(raw_comments)
     version = _detail_text(driver, "نسخه")
 
     category = _detail_text(driver, "دسته‌بندی")
-    last_update = parse_last_update_to_epoch(_detail_text(driver, "آخرین بروزرسانی"))
+    raw_date = _detail_text(driver, "آخرین بروزرسانی")
+    last_update = parse_last_update_to_epoch(raw_date)
+    unavailable = {
+        field: "unknown" if raw.casefold() in {"نامشخص", "n/a", "—"} else "invalid"
+        for field, raw, parsed in (
+            ("average_score", raw_score, average_score),
+            ("comment_count", raw_comments, comment_count),
+            ("last_update", raw_date, last_update),
+        )
+        if raw and parsed is None
+    }
     tags = [
         item.text.strip()
         for item in driver.find_elements(By.CSS_SELECTOR, ".tags a")
@@ -141,7 +175,7 @@ def create_app_details_from_html(driver, url: str) -> AppDetails:
     ):
         tags.append("منتخب سردبیر")
 
-    price = parse_price(_optional_text(driver, By.CSS_SELECTOR, ".price"))
+    price = parse_price_observation(_optional_text(driver, By.CSS_SELECTOR, ".price"))
     meta_description = driver.find_elements(By.CSS_SELECTOR, "meta[name='description']")
     short_description = (
         (meta_description[0].get_attribute("content") or "").strip()
@@ -166,8 +200,16 @@ def create_app_details_from_html(driver, url: str) -> AppDetails:
         category=category,
         sub_category="",
         last_update=last_update,
-        tags=tags,
-        price=price,
+        tags=tags or None,
+        price=price.legacy_toman,
+        price_original=price.amount,
+        price_currency=price.currency,
+        price_kind=price.kind,
+        unavailable_fields=unavailable,
+        source_local_date=(
+            datetime.fromtimestamp(last_update, ZoneInfo("Asia/Tehran")).date().isoformat()
+            if last_update is not None else None
+        ),
         source=Source.MYKET,
         short_description=short_description,
         homepage_url=homepage_url,

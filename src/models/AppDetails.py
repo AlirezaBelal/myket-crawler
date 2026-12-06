@@ -1,11 +1,54 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 from enum import Enum
 from pathlib import Path
 from typing import List, Optional
+
+
+TEXT_FIELDS = (
+    "name", "author_name", "homepage_url", "category", "sub_category",
+    "short_description", "long_description", "version",
+)
+NUMERIC_FIELDS = (
+    "installation_count", "average_score", "comment_count", "last_update", "price",
+    "star_1_count", "star_2_count", "star_3_count", "star_4_count", "star_5_count",
+)
+CONTACT_FIELDS = ("author_phone_number", "author_email")
+OBSERVED_FIELDS = (*TEXT_FIELDS, *NUMERIC_FIELDS, "tags")
+STORED_FIELDS = (*OBSERVED_FIELDS, *CONTACT_FIELDS)
+NUMERIC_QUALITIES = {"exact", "approximate", "lower_bound", "unknown-quality"}
+
+
+def _fingerprint(value):
+    encoded = json.dumps(value, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode("ascii")).hexdigest()
+
+
+def verified_observation(state, value):
+    """Metadata survives only while it describes the actual SQLite value."""
+    if not isinstance(state, dict) or not state.get("fingerprint"):
+        return {}
+    try:
+        return state if state["fingerprint"] == _fingerprint(value) else {}
+    except (TypeError, ValueError):
+        return {}
+
+
+def _text_valid(value):
+    return isinstance(value, str) and bool(value.strip()) and "\x00" not in value
+
+
+def _url_valid(value):
+    try:
+        url = urlsplit(value)
+        return url.scheme in {"http", "https"} and bool(url.hostname) and url.username is None
+    except ValueError:
+        return False
 
 
 class Source(Enum):
@@ -16,9 +59,9 @@ class Source(Enum):
 class AppDetails:
     def __init__(
         self,
-        name: str = "",
-        package_name: str = "",
-        author_name: str = "",
+        name: Optional[str] = None,
+        package_name: Optional[str] = None,
+        author_name: Optional[str] = None,
         author_phone_number: str | None = None,
         author_email: str | None = None,
         installation_count: Optional[int] = None,
@@ -29,18 +72,24 @@ class AppDetails:
         star_3_count: Optional[int] = None,
         star_4_count: Optional[int] = None,
         star_5_count: Optional[int] = None,
-        category: str = "",
-        sub_category: str = "",
+        category: Optional[str] = None,
+        sub_category: Optional[str] = None,
         last_update: Optional[int] = None,
         tags: Optional[List[str]] = None,
         price: Optional[int] = None,
         source: Source = Source.MYKET,
-        short_description: str = "",
+        short_description: Optional[str] = None,
         long_description: str | None = None,
-        homepage_url: str = "",
-        version: str = "",
+        homepage_url: Optional[str] = None,
+        version: Optional[str] = None,
         download_kind: Optional[str] = None,
         observed_at: Optional[datetime] = None,
+        price_original: Optional[int] = None,
+        price_currency: Optional[str] = None,
+        price_kind: Optional[str] = None,
+        source_local_date: Optional[str] = None,
+        removed_fields=(),
+        unavailable_fields=None,
     ):
         self.name = name
         self.package_name = package_name
@@ -58,7 +107,7 @@ class AppDetails:
         self.category = category
         self.sub_category = sub_category
         self.last_update = last_update
-        self.tags = tags or []
+        self.tags = tags
         self.price = price
         self.source = source
         self.short_description = short_description
@@ -69,6 +118,66 @@ class AppDetails:
             raise ValueError("Observation timestamp requires a time zone")
         self.observed_at = (observed_at or datetime.now(timezone.utc)).astimezone(timezone.utc)
         self.download_kind = download_kind
+        self.price_original = price_original
+        self.price_currency = price_currency
+        self.price_kind = price_kind
+        self.source_local_date = source_local_date
+        self.unavailable_fields = dict(unavailable_fields or {})
+        if self.unavailable_fields.keys() - set(OBSERVED_FIELDS) or (
+            set(self.unavailable_fields.values()) - {"invalid", "unknown"}
+        ):
+            raise ValueError("Invalid unavailable observation")
+        self.removed_fields = frozenset(removed_fields)
+        if self.removed_fields.difference(OBSERVED_FIELDS) or "name" in self.removed_fields:
+            raise ValueError("Field cannot be explicitly removed")
+
+    def _observation(self, field):
+        value = getattr(self, field)
+        if field in self.removed_fields:
+            return ("" if field == "tags" else None), "explicit-empty", "exact", {}
+        if field in self.unavailable_fields:
+            presence = self.unavailable_fields[field]
+            return None, presence, presence, {}
+        if field == "price" and self.price_kind is not None:
+            if self.price_kind == "exact":
+                if self.price_currency not in {"IRR", "IRT", "free"} or (
+                    type(self.price_original) is not int or self.price_original < 0
+                ):
+                    raise ValueError("Exact price requires an original amount and currency")
+                return value, "valid-zero" if self.price_original == 0 else "valid", "exact", {
+                    "original_amount": self.price_original, "currency": self.price_currency,
+                }
+            return None, self.price_kind, self.price_kind, {}
+        if field == "installation_count" and self.download_kind in {"invalid", "unknown-value"}:
+            unavailable = "invalid" if self.download_kind == "invalid" else "unknown"
+            return None, unavailable, self.download_kind, {}
+        if value is None:
+            return None, "absent", None, {}
+        if field == "tags":
+            if not isinstance(value, (list, tuple)) or not all(_text_valid(tag) for tag in value):
+                return None, "invalid", "invalid", {}
+            return ",".join(value), "valid" if value else "explicit-empty", "exact", {}
+        if field in TEXT_FIELDS:
+            if isinstance(value, str) and value.strip().casefold() in {"نامشخص", "n/a", "—"}:
+                return None, "unknown", "unknown", {}
+            if isinstance(value, str) and not value.strip():
+                return None, "explicit-empty", "exact", {}
+            if not _text_valid(value) or (field == "homepage_url" and not _url_valid(value)):
+                return None, "invalid", "invalid", {}
+            return value, "valid", "exact", {}
+        maximum = 5 if field == "average_score" else 2**53 - 1
+        types = (int, float) if field == "average_score" else (int,)
+        if type(value) not in types or not 0 <= value <= maximum:
+            return None, "invalid", "invalid", {}
+        if field == "average_score":
+            value = float(value)
+        kind = (self.download_kind or "unknown-quality") if field == "installation_count" else "exact"
+        if kind not in NUMERIC_QUALITIES:
+            raise ValueError("Numeric observation has incompatible quality")
+        extra = {}
+        if field == "last_update" and self.source_local_date is not None:
+            extra["source_local_date"] = self.source_local_date
+        return value, "valid-zero" if value == 0 else "valid", kind, extra
 
     def save_to_db(self, db_name: str) -> None:
         db_path = Path(db_name)
@@ -124,106 +233,61 @@ class AppDetails:
                 )
             """)
             key = (self.package_name, self.source.value)
+            if not _text_valid(self.package_name):
+                raise ValueError("Package identity is required")
             previous = cursor.execute(
                 "SELECT field_state_json FROM app_observation_meta WHERE package_name=? AND source=?", key
             ).fetchone()
-            field_states = json.loads(previous[0]) if previous else {}
-            timestamp = self.observed_at.isoformat()
-            observed_fields = ("installation_count", "average_score", "comment_count", "last_update", "price")
-            stored = cursor.execute(
-                "SELECT installation_count, average_score, comment_count, last_update, price "
-                "FROM app_details WHERE package_name=? AND source=?", key
+            saved_states = json.loads(previous[0]) if previous else {}
+            row = cursor.execute(
+                f"SELECT {', '.join(STORED_FIELDS)} FROM app_details WHERE package_name=? AND source=?", key
             ).fetchone()
-            values = {}
-            for index, field in enumerate(observed_fields):
-                value = getattr(self, field)
-                kind = (self.download_kind or "unknown-quality") if field == "installation_count" else "exact"
-                if field_states.get(field, {}).get("observed_at_utc", "") > timestamp:
-                    values[field] = None
+            values = dict(zip(STORED_FIELDS, row)) if row else dict.fromkeys(STORED_FIELDS)
+            timestamp = self.observed_at.isoformat(timespec="microseconds")
+            states = dict.fromkeys(CONTACT_FIELDS, {"presence": "disabled", "policy": "preserve-only"})
+            for field in OBSERVED_FIELDS:
+                state = verified_observation(saved_states.get(field), values[field])
+                if state:
+                    states[field] = state
+                value, presence, kind, extra = self._observation(field)
+                removal = field in self.removed_fields or (field == "tags" and presence == "explicit-empty")
+                supplies_value = presence in {"valid", "valid-zero"} or removal
+                if presence == "absent":
                     continue
-                maximum = 5 if field == "average_score" else 2**53 - 1
-                types = (int, float) if field == "average_score" else (int,)
-                valid = type(value) in types and 0 <= value <= maximum
-                if not valid:
-                    values[field] = None
-                    if stored is None or stored[index] is None:
-                        invalid = value is not None or (field == "installation_count" and kind == "invalid")
-                        field_states[field] = {
-                            "kind": "invalid" if invalid else "unknown-value",
-                            "observed_at_utc": timestamp,
-                        }
+                if timestamp <= state.get("observed_at_utc", ""):
                     continue
-                if kind not in {"exact", "approximate", "lower_bound", "unknown-quality"}:
-                    raise ValueError("Numeric observation has incompatible quality")
-                values[field] = value
-                field_states[field] = {"kind": kind, "observed_at_utc": timestamp}
+                if not supplies_value and (values[field] is not None or state):
+                    continue
+                if supplies_value:
+                    values[field] = value
+                states[field] = {
+                    "presence": presence, "kind": kind, "observed_at_utc": timestamp,
+                    "fingerprint": _fingerprint(values[field]), **extra,
+                }
+
+            columns = ", ".join((*STORED_FIELDS, "package_name", "source"))
+            placeholders = ", ".join("?" for _ in range(len(STORED_FIELDS) + 2))
+            updates = ", ".join(f"{field}=excluded.{field}" for field in OBSERVED_FIELDS)
             cursor.execute(
-                """
-                INSERT INTO app_details (
-                    name, package_name, author_name, author_phone_number, author_email,
-                    homepage_url, installation_count, average_score, comment_count,
-                    star_1_count, star_2_count, star_3_count, star_4_count, star_5_count,
-                    category, sub_category, last_update, tags, price, source,
-                    short_description, long_description, version
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(package_name, source) DO UPDATE SET
-                    name = COALESCE(NULLIF(excluded.name, ''), app_details.name),
-                    author_name = COALESCE(NULLIF(excluded.author_name, ''), app_details.author_name),
-                    author_phone_number = COALESCE(excluded.author_phone_number, app_details.author_phone_number),
-                    author_email = COALESCE(excluded.author_email, app_details.author_email),
-                    homepage_url = COALESCE(NULLIF(excluded.homepage_url, ''), app_details.homepage_url),
-                    installation_count = COALESCE(excluded.installation_count, app_details.installation_count),
-                    average_score = COALESCE(excluded.average_score, app_details.average_score),
-                    comment_count = COALESCE(excluded.comment_count, app_details.comment_count),
-                    star_1_count = COALESCE(excluded.star_1_count, app_details.star_1_count),
-                    star_2_count = COALESCE(excluded.star_2_count, app_details.star_2_count),
-                    star_3_count = COALESCE(excluded.star_3_count, app_details.star_3_count),
-                    star_4_count = COALESCE(excluded.star_4_count, app_details.star_4_count),
-                    star_5_count = COALESCE(excluded.star_5_count, app_details.star_5_count),
-                    category = COALESCE(NULLIF(excluded.category, ''), app_details.category),
-                    sub_category = COALESCE(NULLIF(excluded.sub_category, ''), app_details.sub_category),
-                    last_update = COALESCE(excluded.last_update, app_details.last_update),
-                    tags = excluded.tags,
-                    price = COALESCE(excluded.price, app_details.price),
-                    short_description = COALESCE(NULLIF(excluded.short_description, ''), app_details.short_description),
-                    long_description = COALESCE(excluded.long_description, app_details.long_description),
-                    version = COALESCE(NULLIF(excluded.version, ''), app_details.version)
-                """,
-                (
-                    self.name,
-                    self.package_name,
-                    self.author_name,
-                    self.author_phone_number,
-                    self.author_email,
-                    self.homepage_url,
-                    values["installation_count"],
-                    values["average_score"],
-                    values["comment_count"],
-                    self.star_1_count,
-                    self.star_2_count,
-                    self.star_3_count,
-                    self.star_4_count,
-                    self.star_5_count,
-                    self.category,
-                    self.sub_category,
-                    values["last_update"],
-                    ",".join(self.tags),
-                    values["price"],
-                    self.source.value,
-                    self.short_description,
-                    self.long_description,
-                    self.version,
-                ),
+                f"""INSERT INTO app_details ({columns}) VALUES ({placeholders})
+                    ON CONFLICT(package_name, source) DO UPDATE SET {updates}""",
+                (*(values[field] for field in STORED_FIELDS), *key),
             )
+            state_times = [state["observed_at_utc"] for state in states.values() if "observed_at_utc" in state]
             cursor.execute(
                 """
-                INSERT INTO app_observation_meta (package_name, source, field_state_json, observed_at_utc)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO app_observation_meta
+                    (package_name, source, field_state_json, observed_at_utc, source_local_date, price_currency)
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(package_name, source) DO UPDATE SET
                     field_state_json = excluded.field_state_json,
-                    observed_at_utc = MAX(app_observation_meta.observed_at_utc, excluded.observed_at_utc)
+                    observed_at_utc = excluded.observed_at_utc,
+                    source_local_date = excluded.source_local_date,
+                    price_currency = excluded.price_currency
                 """,
-                (*key, json.dumps(field_states, sort_keys=True), timestamp),
+                (*key, json.dumps(states, sort_keys=True), max(state_times, default=None),
+                 states.get("last_update", {}).get("source_local_date"),
+                 states.get("price", {}).get("currency")),
             )
             connection.commit()
         except Exception:

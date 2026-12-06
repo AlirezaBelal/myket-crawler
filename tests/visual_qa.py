@@ -146,6 +146,25 @@ def main():
                         page.locator("#reset-local-data").click()
                         assert page.locator("#apps tbody tr").count() == 12
 
+                    if label == "desktop-1440":
+                        keyboard = browser.new_page(viewport={"width": width, "height": height})
+                        keyboard.goto(report.resolve().as_uri())
+                        trace = []
+                        for key in ("Tab", "Tab", "Shift+Tab"):
+                            keyboard.keyboard.press(key)
+                            trace.append(keyboard.evaluate("""() => {
+                                const element = document.activeElement;
+                                const style = getComputedStyle(element);
+                                return {target: element.id || element.className || element.tagName,
+                                        focusVisible: element.matches(':focus-visible'), outline: style.outlineStyle};
+                            }"""))
+                        if trace[0]["target"] == "skip-link":
+                            keyboard.keyboard.press("Enter")
+                            assert keyboard.evaluate("document.activeElement.id") == "overview"
+                        (ARTIFACTS / "keyboard.json").write_text(json.dumps({
+                            "engine": engine, "keys": ["Tab", "Tab", "Shift+Tab"], "trace": trace
+                        }, indent=2), encoding="utf-8")
+                        keyboard.close()
                     page.close()
             finally:
                 browser.close()

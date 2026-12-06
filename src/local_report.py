@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 from pathlib import Path
 from typing import Dict, Iterator, List
 
-from models.AppDetails import AppDetails, Source
+from models.AppDetails import AppDetails, Source, verified_observation
 
 
 COLUMNS = (
@@ -87,10 +87,11 @@ def _iter_rows(db_path: Path, limit: int = 0, *, with_quality: bool = False) -> 
             if with_quality:
                 metadata = json.loads(record.pop("field_state_json", None) or "{}")
                 count = record["installation_count"]
+                observation = verified_observation(metadata.get("installation_count"), count)
                 if count is None:
-                    record["download_kind"] = "invalid" if metadata.get("installation_count", {}).get("kind") == "invalid" else "unknown-value"
+                    record["download_kind"] = "invalid" if observation.get("kind") == "invalid" else "unknown-value"
                 elif type(count) is int and 0 <= count <= 2**53 - 1:
-                    record["download_kind"] = metadata.get("installation_count", {}).get("kind", "unknown-quality")
+                    record["download_kind"] = observation.get("kind", "unknown-quality")
                 else:
                     record["installation_count"] = None
                     record["download_kind"] = "invalid"
@@ -113,8 +114,7 @@ def _safe_int(value) -> int:
         return 0
 
 
-@contextmanager
-def _atomic_output(db_path: Path, output: Path, *, encoding: str, newline=None):
+def _validate_output(db_path: Path, output: Path) -> Path:
     source = Path(db_path).expanduser().resolve()
     target = Path(output).expanduser().resolve()
     if target == source or (target.exists() and os.path.samefile(source, target)):
@@ -126,6 +126,12 @@ def _atomic_output(db_path: Path, output: Path, *, encoding: str, newline=None):
             target.exists() and sidecar.exists() and os.path.samefile(target, sidecar)
         ):
             raise ValueError("Output path must not overwrite SQLite recovery files")
+    return target
+
+
+@contextmanager
+def _atomic_output(db_path: Path, output: Path, *, encoding: str, newline=None):
+    target = _validate_output(db_path, output)
     target.parent.mkdir(parents=True, exist_ok=True)
     temp_path = None
     try:
@@ -193,6 +199,7 @@ def create_report(db_path: Path, output: Path, limit: int = 500) -> int:
     if not 1 <= limit <= MAX_REPORT_ROWS:
         raise ValueError("Report limit must be between 1 and {}".format(MAX_REPORT_ROWS))
     # Fetch only a bounded number of rows for a responsive standalone report.
+    _validate_output(db_path, output)
     rows = _read_rows(db_path, limit + 1)
     truncated = len(rows) > limit
     rows = rows[:limit]
