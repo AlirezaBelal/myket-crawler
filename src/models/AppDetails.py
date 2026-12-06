@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 from urllib.parse import urlsplit
 from enum import Enum
 from pathlib import Path
+
+from .price import PriceObservation, validate_amount
 from typing import List, Optional
 
 
@@ -21,6 +23,7 @@ NUMERIC_FIELDS = (
 CONTACT_FIELDS = ("author_phone_number", "author_email")
 OBSERVED_FIELDS = (*TEXT_FIELDS, *NUMERIC_FIELDS, "tags")
 STORED_FIELDS = (*OBSERVED_FIELDS, *CONTACT_FIELDS)
+_PRICE_NOT_PROVIDED = object()
 NUMERIC_QUALITIES = {"exact", "approximate", "lower_bound", "unknown-quality"}
 
 
@@ -76,7 +79,7 @@ class AppDetails:
         sub_category: Optional[str] = None,
         last_update: Optional[int] = None,
         tags: Optional[List[str]] = None,
-        price: Optional[int] = None,
+        price=_PRICE_NOT_PROVIDED,
         source: Source = Source.MYKET,
         short_description: Optional[str] = None,
         long_description: str | None = None,
@@ -108,7 +111,8 @@ class AppDetails:
         self.sub_category = sub_category
         self.last_update = last_update
         self.tags = tags
-        self.price = price
+        self._legacy_price_supplied = price is not _PRICE_NOT_PROVIDED
+        self.price = price if self._legacy_price_supplied else None
         self.source = source
         self.short_description = short_description
         self.long_description = long_description
@@ -138,16 +142,6 @@ class AppDetails:
         if field in self.unavailable_fields:
             presence = self.unavailable_fields[field]
             return None, presence, presence, {}
-        if field == "price" and self.price_kind is not None:
-            if self.price_kind == "exact":
-                if self.price_currency not in {"IRR", "IRT", "free"} or (
-                    type(self.price_original) is not int or self.price_original < 0
-                ):
-                    raise ValueError("Exact price requires an original amount and currency")
-                return value, "valid-zero" if self.price_original == 0 else "valid", "exact", {
-                    "original_amount": self.price_original, "currency": self.price_currency,
-                }
-            return None, self.price_kind, self.price_kind, {}
         if field == "installation_count" and self.download_kind in {"invalid", "unknown-value"}:
             unavailable = "invalid" if self.download_kind == "invalid" else "unknown"
             return None, unavailable, self.download_kind, {}
@@ -179,7 +173,33 @@ class AppDetails:
             extra["source_local_date"] = self.source_local_date
         return value, "valid-zero" if value == 0 else "valid", kind, extra
 
+    def _price_observation(self):
+        if self.price is not None:
+            validate_amount(self.price)
+        if self.price_kind is None:
+            if self.price_original is not None or self.price_currency is not None:
+                raise ValueError("Price amount and currency require an observation quality")
+            if self.price is None:
+                return self._observation("price")
+            value = self.price
+            kind = "unknown-quality"
+            extra = {}
+        else:
+            observation = PriceObservation(self.price_original, self.price_currency, self.price_kind)
+            value = observation.legacy_toman
+            if (self._legacy_price_supplied or self.price is not None) and self.price != value:
+                raise ValueError("Legacy price does not match the amount and currency")
+            kind = observation.kind
+            if kind != "exact":
+                return None, kind, kind, {}
+            extra = {"original_amount": observation.amount, "currency": observation.currency}
+        if "price" in self.removed_fields or "price" in self.unavailable_fields:
+            raise ValueError("A supplied price cannot also be removed or unavailable")
+        amount = extra.get("original_amount", value)
+        return value, "valid-zero" if amount == 0 else "valid", kind, extra
+
     def save_to_db(self, db_name: str) -> None:
+        price_observation = self._price_observation()
         db_path = Path(db_name)
         db_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -249,7 +269,7 @@ class AppDetails:
                 state = verified_observation(saved_states.get(field), values[field])
                 if state:
                     states[field] = state
-                value, presence, kind, extra = self._observation(field)
+                value, presence, kind, extra = price_observation if field == "price" else self._observation(field)
                 removal = field in self.removed_fields or (field == "tags" and presence == "explicit-empty")
                 supplies_value = presence in {"valid", "valid-zero"} or removal
                 if presence == "absent":

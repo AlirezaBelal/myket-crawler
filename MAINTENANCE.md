@@ -13,3 +13,10 @@ The existing table and compound key remain unchanged. The additive metadata tabl
 Fingerprints bind field metadata to SQLite values. A legacy writer replacing the same key with a different value invalidates the corresponding metadata. Readers treat legacy download counts as having unknown quality. Old metadata without a fingerprint is unverified. A legacy rewrite to an identical value cannot be distinguished from an unchanged value.
 
 New price observations preserve the original integer amount and unit (IRR, IRT, or free) in the verified metadata record. The legacy `price` column remains an integer-toman projection when exact, including zero. It stays empty for fractional toman values. Values written by legacy CafeBazaar software are preserved with unverified units. `source_local_date` stores the Gregorian ISO calendar date of the source observation in Tehran, independently of the UTC observation timestamp.
+
+For a new price observation the parser and model use the same validated projection.
+An omitted legacy price is derived. A supplied legacy value, including explicit
+NULL, must match that projection. Negative values, Boolean values and amounts
+above 2⁵³−1 are rejected. Unavailable observations cannot carry an amount or
+currency. A legacy-only integer is accepted with unknown quality. A price
+contract error is raised before SQLite can write any part of the observation.

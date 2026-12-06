@@ -9,6 +9,7 @@ import jdatetime
 from selenium.webdriver.common.by import By
 
 from models import AppDetails, Source
+from models.price import PriceObservation
 
 
 _PERSIAN_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
@@ -67,20 +68,6 @@ def parse_rating(value: str) -> Optional[float]:
         return None
     rating = Decimal(text)
     return float(rating) if 0 <= rating <= 5 else None
-
-
-class PriceObservation(NamedTuple):
-    amount: Optional[int]
-    currency: Optional[str]
-    kind: str
-
-    @property
-    def legacy_toman(self) -> Optional[int]:
-        if self.currency in {"IRT", "free"}:
-            return self.amount
-        if self.currency == "IRR" and self.amount % 10 == 0:
-            return self.amount // 10
-        return None
 
 
 def parse_price_observation(value: str) -> PriceObservation:
