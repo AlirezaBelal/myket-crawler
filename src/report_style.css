@@ -260,3 +260,12 @@ td small { display:block; color:var(--muted); }
   .section-heading { gap:8px; }
   .app-cell .app-details { gap:6px; }
 }
+
+/* WebKit can retain inherited light-mode text during a full-page paint. */
+:root[data-theme="dark"] :is(h1, h2, .metric-number, .local-data-tools label, .local-data-tools input, .bar-info > span, #report-page) {
+  color: var(--ink);
+}
+:root[data-theme="dark"] .metric-card.primary .metric-number { color:#78ebce; }
+
+.topbar .icon-button { width:44px; height:44px; }
+.local-data-tools input[type=file] { min-height:44px; }
