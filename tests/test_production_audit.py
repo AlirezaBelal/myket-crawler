@@ -23,7 +23,7 @@ class AuditTests(unittest.TestCase):
             with self.subTest(entry=entry):
                 driver = MagicMock()
                 driver.current_url = 'https://untrusted.test/login'
-                with patch.object(MyketCrawler, '_build_driver', return_value=driver):
+                with patch('crawler.require_provider_permission'), patch.object(MyketCrawler, '_build_driver', return_value=driver):
                     crawler = MyketCrawler(Path('unused.db'))
                 with patch.object(crawler, '_sleep_ms'), patch.object(crawler, '_extract_app_links', return_value=[] ) as apps, patch.object(crawler, '_extract_category_links') as categories:
                     if entry == 'collection':

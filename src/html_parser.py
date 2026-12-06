@@ -1,90 +1,108 @@
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
+from decimal import Decimal, localcontext
+from zoneinfo import ZoneInfo
 from urllib.parse import urlparse
-from typing import Tuple
+from typing import NamedTuple, Optional
 
 import jdatetime
 from selenium.webdriver.common.by import By
 
 from models import AppDetails, Source
+from models.price import PriceObservation
 
 
 _PERSIAN_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
-_TEHRAN_TZ = timezone(timedelta(hours=3, minutes=30))
+_NUMBER = r"(?:[0-9]{1,3}(?P<group>[,٬])[0-9]{3}(?:(?P=group)[0-9]{3})*|[0-9]+)"
+_SCALES = {"هزار": 1000, "میلیون": 1000000, "میلیارد": 1000000000}
+_MAX_SAFE_INTEGER = 2 ** 53 - 1
+
+
+class DownloadCount(NamedTuple):
+    value: Optional[int]
+    kind: str
 
 
 def normalize_digits(value: str) -> str:
     return (value or "").translate(_PERSIAN_DIGITS)
 
 
-def parse_integer(value: str) -> int:
-    digits = re.sub(r"[^0-9]", "", normalize_digits(value))
-    return int(digits) if digits else 0
-
-
-def parse_installation_count(value: str) -> int:
-    text = normalize_digits(value).replace(",", "").strip()
-    match = re.search(r"(\d+(?:\.\d+)?)", text)
-    if not match:
-        return 0
-
-    number = float(match.group(1))
-    multiplier = 1
-    if "میلیارد" in text:
-        multiplier = 1_000_000_000
-    elif "میلیون" in text:
-        multiplier = 1_000_000
-    elif "هزار" in text:
-        multiplier = 1_000
-
-    return int(number * multiplier)
-
-
-def parse_price(value: str) -> int:
+def parse_integer(value: str) -> Optional[int]:
     text = normalize_digits(value).strip()
-    if not text or "رایگان" in text:
-        return 0
-    return parse_integer(text)
+    if len(text) > 24 or not re.fullmatch(_NUMBER, text):
+        return None
+    number = int(text.replace(",", "").replace("٬", ""))
+    return number if number <= _MAX_SAFE_INTEGER else None
 
 
-def parse_last_update_to_epoch(value: str) -> int:
+def parse_download_count(value: str) -> DownloadCount:
     text = normalize_digits(value).strip()
-    match = re.search(r"(\d{4})[/-](\d{1,2})[/-](\d{1,2})", text)
+    if text in ("", "—", "نامشخص") or text.casefold() == "n/a":
+        return DownloadCount(None, "unknown-value")
+    match = re.fullmatch(
+        rf"(?P<number>{_NUMBER}(?:[.٫][0-9]+)?)[ \u200c]*(?P<scale>هزار|میلیون|میلیارد)?[ \u200c]*(?P<plus>\+)?",
+        text,
+    ) if len(text) <= 64 else None
     if not match:
-        return 0
+        return DownloadCount(None, "invalid")
+    number = Decimal(match["number"].replace(",", "").replace("٬", "").replace("٫", "."))
+    scale = match["scale"]
+    if scale is None and "." in match["number"].replace("٫", "."):
+        return DownloadCount(None, "invalid")
+    with localcontext() as context:
+        context.prec = 80
+        result = number * _SCALES.get(scale, 1)
+    if result > _MAX_SAFE_INTEGER or result != result.to_integral_value():
+        return DownloadCount(None, "invalid")
+    kind = "lower_bound" if match["plus"] else "approximate" if scale else "exact"
+    return DownloadCount(int(result), kind)
 
+
+def parse_installation_count(value: str) -> Optional[int]:
+    return parse_download_count(value).value
+
+
+def parse_rating(value: str) -> Optional[float]:
+    text = normalize_digits(value).strip().replace("٫", ".").replace(",", ".")
+    if len(text) > 32 or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", text):
+        return None
+    rating = Decimal(text)
+    return float(rating) if 0 <= rating <= 5 else None
+
+
+def parse_price_observation(value: str) -> PriceObservation:
+    text = normalize_digits(value).strip()
+    if not text or text.casefold() in {"نامشخص", "n/a", "—"}:
+        return PriceObservation(None, None, "unknown")
+    if text == "رایگان":
+        return PriceObservation(0, "free", "exact")
+    match = re.fullmatch(r"(.+?)\s+(تومان|ریال)", text)
+    if not match:
+        kind = "unknown-unit" if parse_integer(text) is not None else "invalid"
+        return PriceObservation(None, None, kind)
+    amount = parse_integer(match[1])
+    if amount is None:
+        return PriceObservation(None, None, "invalid")
+    return PriceObservation(amount, "IRT" if match[2] == "تومان" else "IRR", "exact")
+
+
+def parse_price(value: str) -> Optional[int]:
+    """Compatibility projection into the integer-toman legacy column."""
+    return parse_price_observation(value).legacy_toman
+
+
+def parse_last_update_to_epoch(value: str) -> Optional[int]:
+    text = normalize_digits(value).strip()
+    match = re.fullmatch(r"([0-9]{4})([/-])([0-9]{1,2})\2([0-9]{1,2})", text)
+    if not match:
+        return None
     try:
-        year, month, day = map(int, match.groups())
+        year, month, day = int(match[1]), int(match[3]), int(match[4])
         gregorian = jdatetime.date(year, month, day).togregorian()
-        dt = datetime(gregorian.year, gregorian.month, gregorian.day, tzinfo=_TEHRAN_TZ)
-        return int(dt.timestamp())
+        local_midnight = datetime.combine(gregorian, datetime.min.time(), ZoneInfo("Asia/Tehran"))
+        return int(local_midnight.timestamp())
     except (TypeError, ValueError):
-        return 0
-
-
-def parse_star_ratings(driver, total_comments: int) -> Tuple[int, int, int, int, int]:
-    counts = [0, 0, 0, 0, 0]
-    try:
-        elements = driver.find_elements(
-            By.XPATH,
-            "//div[contains(@class,'ratingSec')]//div[contains(@class,'rateItem')]",
-        )
-        for element in elements:
-            label = element.find_element(
-                By.XPATH, ".//div[contains(@class,'ratesLabel')]//div"
-            ).text
-            star_value = parse_integer(label)
-            style = element.find_element(
-                By.XPATH, ".//div[contains(@class,'ratesProgress')]/div"
-            ).get_attribute("style") or ""
-            percentage_match = re.search(r"(\d+(?:\.\d+)?)\s*%", style)
-            percentage = float(percentage_match.group(1)) if percentage_match else 0.0
-            if 1 <= star_value <= 5:
-                counts[star_value - 1] = int(round(total_comments * percentage / 100))
-    except Exception:
-        return 0, 0, 0, 0, 0
-
-    return tuple(counts)
+        return None
 
 
 def _optional_text(driver, by: str, selector: str, default: str = "") -> str:
@@ -114,26 +132,25 @@ def create_app_details_from_html(driver, url: str) -> AppDetails:
     package_name = urlparse(url).path.rstrip("/").split("/")[-1]
 
     author_name = _detail_text(driver, "سازنده")
-    author_phone_number = _optional_text(
-        driver, By.CSS_SELECTOR, ".developer-phone", "N/A"
-    )
-    email_elements = driver.find_elements(By.CSS_SELECTOR, "a[href^='mailto:']")
-    author_email = (
-        (email_elements[0].get_attribute("href") or "").replace("mailto:", "").strip()
-        if email_elements
-        else "N/A"
-    )
-
-    installation_count = parse_installation_count(_detail_text(driver, "تعداد دانلود"))
-    score_text = normalize_digits(_detail_text(driver, "امتیاز", "0")).replace(",", ".")
-    score_match = re.search(r"\d+(?:\.\d+)?", score_text)
-    average_score = float(score_match.group(0)) if score_match else 0.0
-    comment_count = parse_integer(_detail_text(driver, "تعداد نظرات"))
+    download = parse_download_count(_detail_text(driver, "تعداد دانلود"))
+    raw_score = _detail_text(driver, "امتیاز")
+    raw_comments = _detail_text(driver, "تعداد نظرات")
+    average_score = parse_rating(raw_score)
+    comment_count = parse_integer(raw_comments)
     version = _detail_text(driver, "نسخه")
-    star_counts = parse_star_ratings(driver, comment_count)
 
     category = _detail_text(driver, "دسته‌بندی")
-    last_update = parse_last_update_to_epoch(_detail_text(driver, "آخرین بروزرسانی"))
+    raw_date = _detail_text(driver, "آخرین بروزرسانی")
+    last_update = parse_last_update_to_epoch(raw_date)
+    unavailable = {
+        field: "unknown" if raw.casefold() in {"نامشخص", "n/a", "—"} else "invalid"
+        for field, raw, parsed in (
+            ("average_score", raw_score, average_score),
+            ("comment_count", raw_comments, comment_count),
+            ("last_update", raw_date, last_update),
+        )
+        if raw and parsed is None
+    }
     tags = [
         item.text.strip()
         for item in driver.find_elements(By.CSS_SELECTOR, ".tags a")
@@ -145,17 +162,11 @@ def create_app_details_from_html(driver, url: str) -> AppDetails:
     ):
         tags.append("منتخب سردبیر")
 
-    price = parse_price(_optional_text(driver, By.CSS_SELECTOR, ".price", "0"))
+    price = parse_price_observation(_optional_text(driver, By.CSS_SELECTOR, ".price"))
     meta_description = driver.find_elements(By.CSS_SELECTOR, "meta[name='description']")
     short_description = (
         (meta_description[0].get_attribute("content") or "").strip()
         if meta_description
-        else ""
-    )
-    long_elements = driver.find_elements(By.CLASS_NAME, "app-text")
-    long_description = (
-        (long_elements[0].get_attribute("innerHTML") or "").strip()
-        if long_elements
         else ""
     )
     homepage_url = _detail_link(driver, "وب‌سایت")
@@ -164,24 +175,30 @@ def create_app_details_from_html(driver, url: str) -> AppDetails:
         name=name,
         package_name=package_name,
         author_name=author_name,
-        author_phone_number=author_phone_number,
-        author_email=author_email,
-        installation_count=installation_count,
+        installation_count=download.value,
+        download_kind=download.kind,
         average_score=average_score,
         comment_count=comment_count,
-        star_1_count=star_counts[0],
-        star_2_count=star_counts[1],
-        star_3_count=star_counts[2],
-        star_4_count=star_counts[3],
-        star_5_count=star_counts[4],
+        star_1_count=None,
+        star_2_count=None,
+        star_3_count=None,
+        star_4_count=None,
+        star_5_count=None,
         category=category,
         sub_category="",
         last_update=last_update,
-        tags=tags,
-        price=price,
+        tags=tags or None,
+        price=price.legacy_toman,
+        price_original=price.amount,
+        price_currency=price.currency,
+        price_kind=price.kind,
+        unavailable_fields=unavailable,
+        source_local_date=(
+            datetime.fromtimestamp(last_update, ZoneInfo("Asia/Tehran")).date().isoformat()
+            if last_update is not None else None
+        ),
         source=Source.MYKET,
         short_description=short_description,
-        long_description=long_description,
         homepage_url=homepage_url,
         version=version,
     )

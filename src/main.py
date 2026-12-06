@@ -8,12 +8,12 @@ import sys
 from pathlib import Path
 
 import config
-from local_report import create_demo, create_report, export_csv
+from local_report import create_demo, create_report, export_csv, export_json
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Explore local Myket metadata or explicitly run a bounded crawler."
+        description="Explore local Myket metadata. Live collection is disabled."
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
@@ -29,8 +29,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Export selected metadata as UTF-8 CSV (no network).",
     )
     mode.add_argument(
+        "--export-json", metavar="APPS.json",
+        help="Export selected metadata as versioned UTF-8 JSON (no network).",
+    )
+    mode.add_argument(
         "--full", action="store_true",
-        help="Explicitly request an unbounded Myket crawl.",
+        help="Request all sections within the navigation cap; live collection is disabled.",
     )
     parser.add_argument(
         "--report-limit", type=int, default=500,
@@ -47,7 +51,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--max-navigations", type=int, default=None,
         help="Maximum Selenium page navigations across discovery and details "
-             "(default: 100 for bounded crawls; --full has no default cap).",
+             "(maximum: 100; live collection is disabled).",
     )
     parser.add_argument(
         "--category-limit", type=int, default=None,
@@ -71,22 +75,30 @@ def build_parser() -> argparse.ArgumentParser:
 def run_crawler(args) -> int:
     # Selenium is an optional dependency for offline demo/report/CSV commands.
     from crawler import DEFAULT_NAVIGATION_BUDGET, MyketCrawler
+    from selenium.common.exceptions import WebDriverException
 
     requested_budget = getattr(args, "max_navigations", None)
     max_navigations = (
         requested_budget if requested_budget is not None
-        else None if getattr(args, "full", False) else DEFAULT_NAVIGATION_BUDGET
+        else DEFAULT_NAVIGATION_BUDGET
     )
     sections = ("apps", "games") if args.section == "all" else (args.section,)
-    crawler = MyketCrawler(
-        args.db,
-        headless=not args.headful,
-        max_apps=args.max_apps,
-        category_limit=args.category_limit,
-        subcategory_limit=args.subcategory_limit,
-        max_navigations=max_navigations,
-    )
+    try:
+        crawler = MyketCrawler(
+            args.db,
+            headless=not args.headful,
+            max_apps=args.max_apps,
+            category_limit=args.category_limit,
+            subcategory_limit=args.subcategory_limit,
+            max_navigations=max_navigations,
+        )
+    except KeyboardInterrupt:
+        return 130
+    except WebDriverException:
+        print("Browser startup failed.", file=sys.stderr)
+        return 2
     interrupted = False
+    cleanup_failed = False
     try:
         stats = crawler.crawl(sections)
     except KeyboardInterrupt:
@@ -94,7 +106,11 @@ def run_crawler(args) -> int:
         print("Interrupted; all previously saved SQLite data is preserved.")
         stats = crawler.stats
     finally:
-        crawler.close()
+        try:
+            crawler.close()
+        except WebDriverException:
+            print("Browser shutdown failed.", file=sys.stderr)
+            cleanup_failed = True
 
     print(
         "== Crawl summary == "
@@ -105,6 +121,8 @@ def run_crawler(args) -> int:
     )
     if interrupted:
         return 130
+    if cleanup_failed:
+        return 1
     if crawler.budget_exhausted:
         print("Navigation budget reached; saved records are intact.", file=sys.stderr)
         return 1
@@ -147,15 +165,16 @@ def main() -> int:
             count = export_csv(args.db, Path(args.export_csv))
             print("Exported {} apps to {}".format(count, args.export_csv))
             return 0
+        if args.export_json:
+            count = export_json(args.db, Path(args.export_json))
+            print("Exported {} apps to {}".format(count, args.export_json))
+            return 0
 
         if not args.full and not any((
             args.max_apps, args.max_navigations,
             args.category_limit, args.subcategory_limit
         )):
-            print("No network requests made. Start with --demo or a small crawl:")
-            print("python src/main.py --section apps --category-limit 1 "
-                  "--subcategory-limit 1 --max-apps 3")
-            print("Use --full only after confirming unrestricted collection is permitted.")
+            parser.print_help()
             return 0
         return run_crawler(args)
     except (OSError, ValueError, sqlite3.DatabaseError, ImportError) as exc:

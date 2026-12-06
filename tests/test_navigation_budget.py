@@ -30,7 +30,7 @@ def valid_app(package):
 
 class NavigationBudgetTests(unittest.TestCase):
     def make_crawler(self, folder, driver, **kwargs):
-        with patch.object(MyketCrawler, "_build_driver", return_value=driver):
+        with patch("crawler.require_provider_permission"), patch.object(MyketCrawler, "_build_driver", return_value=driver):
             return MyketCrawler(Path(folder) / "apps.db", **kwargs)
 
     def test_budget_blocks_extra_detail_and_preserves_prior_saves(self):
@@ -131,7 +131,7 @@ class NavigationBudgetTests(unittest.TestCase):
             self.assertEqual(factory.call_args.kwargs["max_navigations"], 2)
             fake.close.assert_called_once()
 
-    def test_cli_defaults_to_bounded_mode_unless_full_opted_in(self):
+    def test_cli_defaults_to_bounded_mode_even_with_full(self):
         with patch("crawler.MyketCrawler") as factory:
             fake = factory.return_value
             fake.crawl.return_value = SimpleNamespace(
@@ -140,7 +140,7 @@ class NavigationBudgetTests(unittest.TestCase):
             fake.navigations = 1
             fake.budget_exhausted = False
             fake.stopped_due_to_failures = False
-            for full, expected in ((False, DEFAULT_NAVIGATION_BUDGET), (True, None)):
+            for full, expected in ((False, DEFAULT_NAVIGATION_BUDGET), (True, DEFAULT_NAVIGATION_BUDGET)):
                 args = SimpleNamespace(
                     section="apps", db=Path("unused.db"), headful=False,
                     max_apps=1, max_navigations=None, full=full,

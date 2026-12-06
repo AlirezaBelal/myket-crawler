@@ -66,7 +66,7 @@ h1{font-size:clamp(30px,3.65vw,55px);line-height:1.38;letter-spacing:-.055em;mar
 h1 span{color:var(--teal)}
 .introduction{color:var(--ink-soft);font-size:13px;max-width:670px;line-height:2.15;margin:0}
 .heading-aside{text-align:left;display:flex;flex-direction:column;align-items:flex-end;gap:6px;white-space:nowrap;padding-bottom:5px}
-.report-mode{font-size:11px;color:#0b887c;font-weight:800;background:var(--teal-pale);padding:8px 13px;border-radius:100px}
+.report-mode{font-size:11px;color:#135b50;font-weight:800;background:var(--teal-pale);padding:8px 13px;border-radius:100px}
 .report-subtitle{color:var(--muted);font-size:11px}
 .hero{border-radius:23px;background:linear-gradient(115deg,#192945 0%,#142d42 51%,#0d555b 100%);min-height:269px;position:relative;display:flex;align-items:center;overflow:hidden;isolation:isolate;box-shadow:0 20px 55px rgba(27,65,80,.12);margin-bottom:35px}
 .hero:before{content:"";position:absolute;inset:0;background:radial-gradient(circle at 33% 120%,#33ccae36,transparent 45%),radial-gradient(circle at 82% 22%,#398fdf18,transparent 37%);pointer-events:none}
@@ -200,3 +200,79 @@ td.data-num{font:700 12px "Segoe UI",Tahoma,sans-serif;color:var(--ink);directio
 .local-data-tools button{min-height:42px}
 .local-data-tools [role=status],.local-data-tools small{grid-column:1/-1;color:var(--muted);line-height:1.6}
 @media(max-width:620px){.local-data-tools{grid-template-columns:1fr}.local-data-tools button{width:100%}}
+
+/* Local report branding and compact table layout. */
+@font-face {
+  font-family: Vazirmatn;
+  src: url("data:font/woff2;base64,__FONT_DATA__") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+:root { --bg:#eef3ef; --paper:#fffefa; --ink:#172923; --muted:#435951; --line:#9aada2; --accent:#135b50; }
+:root[data-theme="dark"] { --bg:#181c1d; --paper:#232829; --ink:#eef4f1; --muted:#c0ccca; --line:#72817f; --accent:#9cdbc7; }
+body, button, select, input { font-family: Vazirmatn, sans-serif; }
+.app-shell { display:block; }
+.topbar { min-height:64px; height:auto; position:static; }
+.topbar .identity { color:var(--ink); margin:0; padding:0; gap:10px; }
+.report-mark { flex:none; width:40px; height:40px; background:url("data:image/svg+xml;base64,__LOGO_DATA__") center/contain no-repeat; }
+.content { max-width:1440px; margin-inline:auto; padding-block:24px; }
+.section-heading { margin-bottom:16px; }
+.section-heading h1 { font-size:clamp(24px, 4vw, 36px); }
+.metric-grid { grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+.metric-card { min-height:0; padding:12px; }
+.analysis-grid { grid-template-columns:1fr 1fr; }
+.distribution, .insights, .inventory { padding:16px; }
+td { padding-block:6px; }
+td bdi { white-space:nowrap; }
+td small { display:block; color:var(--muted); }
+.report-pagination { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:8px; margin-top:12px; }
+.report-pagination button, .local-data-tools button { min-height:44px; }
+[hidden] { display:none !important; }
+@media (max-width:760px) {
+  .analysis-grid { grid-template-columns:1fr; }
+  tbody tr { padding:8px 10px; gap:4px 8px; }
+  td { padding:0; }
+}
+
+:root { --canvas:var(--bg); --teal:var(--accent); }
+.local-data-tools { background:var(--paper); }
+.rating-chip { color:#785012; }
+:root[data-theme="dark"] .rating-chip { color:#ffdd99; }
+.report-columns { display:grid; gap:16px; }
+.analysis-grid { margin:0; }
+@media (min-width:1024px) {
+  .report-columns { grid-template-columns:minmax(0,1fr) minmax(240px, 30%); align-items:start; }
+  .analysis-grid { grid-column:2; grid-row:1; grid-template-columns:1fr; }
+  .inventory { grid-column:1; grid-row:1; }
+  table { min-width:0; }
+  td.app-cell { min-width:120px; }
+}
+@media (max-width:760px) {
+  .inventory-heading .section-helper, .overview-section .soft-label { display:none; }
+  .local-data-tools { padding:8px; }
+}
+
+:root[data-theme="dark"] .workspace { color:#eef4f1; }
+.content { padding-block:16px; }
+@media (max-width:760px) {
+  .overview-section .inline-heading, .inventory-heading .overline, .analysis-grid .overline { display:none; }
+  .insight-row p { margin-block:3px; }
+  .section-heading { gap:8px; }
+  .app-cell .app-details { gap:6px; }
+}
+
+/* WebKit can retain inherited light-mode text during a full-page paint. */
+:root[data-theme="dark"] :is(h1, h2, .metric-number, .local-data-tools label, .local-data-tools input, .bar-info > span, #report-page, bdi) {
+  color: var(--ink);
+}
+:root[data-theme="dark"] .metric-card.primary .metric-number { color:#78ebce; }
+
+.topbar .icon-button { width:44px; height:44px; }
+.local-data-tools input[type=file] { min-height:44px; }
+
+.local-data-tools { margin-block:12px; }
+@media (max-width:760px) {
+  .report-columns { gap:10px; }
+  .content { padding-inline:12px; }
+  .analysis-grid { gap:8px; }
+}

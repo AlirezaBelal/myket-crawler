@@ -16,6 +16,19 @@ from crawler import MyketCrawler, is_app_url, is_myket_url
 
 
 class SafeNavigationTests(unittest.TestCase):
+    def test_live_launch_is_blocked_before_driver_creation(self):
+        with patch.object(MyketCrawler, "_build_driver") as launch:
+            with self.assertRaisesRegex(PermissionError, "provider authorization"):
+                MyketCrawler(Path("unused.db"))
+        launch.assert_not_called()
+
+    def test_navigation_budget_is_hard_capped(self):
+        for requested in (None, 101, 1000):
+            with self.subTest(requested=requested):
+                with patch("crawler.require_provider_permission"), patch.object(MyketCrawler, "_build_driver"):
+                    crawler = MyketCrawler(Path("unused.db"), max_navigations=requested)
+                self.assertEqual(crawler.max_navigations, 100)
+
     def test_only_https_myket_hosts_are_accepted(self):
         self.assertTrue(is_myket_url("https://myket.ir/app/ir.example"))
         self.assertTrue(is_app_url("https://www.myket.ir/app/ir.example"))
@@ -34,7 +47,7 @@ class SafeNavigationTests(unittest.TestCase):
         driver = MagicMock()
         driver.current_url = "https://example.org/app/ir.example"
         with tempfile.TemporaryDirectory() as tmp:
-            with patch.object(MyketCrawler, "_build_driver", return_value=driver):
+            with patch("crawler.require_provider_permission"), patch.object(MyketCrawler, "_build_driver", return_value=driver):
                 crawler = MyketCrawler(Path(tmp) / "apps.db", max_apps=1)
             with patch.object(crawler, "_sleep_ms"):
                 with patch("crawler.create_app_details_from_html") as parser:
@@ -49,7 +62,7 @@ class SafeNavigationTests(unittest.TestCase):
         driver = MagicMock()
         driver.current_url = "https://myket.ir/app/ir.different"
         with tempfile.TemporaryDirectory() as tmp:
-            with patch.object(MyketCrawler, "_build_driver", return_value=driver):
+            with patch("crawler.require_provider_permission"), patch.object(MyketCrawler, "_build_driver", return_value=driver):
                 crawler = MyketCrawler(Path(tmp) / "apps.db", max_apps=1)
             with patch.object(crawler, "_sleep_ms"):
                 with patch("crawler.create_app_details_from_html") as parser:
@@ -67,7 +80,7 @@ class SafeNavigationTests(unittest.TestCase):
         app.name = "Other"
         app.version = "1.0"
         with tempfile.TemporaryDirectory() as tmp:
-            with patch.object(MyketCrawler, "_build_driver", return_value=driver):
+            with patch("crawler.require_provider_permission"), patch.object(MyketCrawler, "_build_driver", return_value=driver):
                 crawler = MyketCrawler(Path(tmp) / "apps.db", max_apps=1)
             with patch.object(crawler, "_sleep_ms"):
                 with patch("crawler.create_app_details_from_html", return_value=app):
@@ -83,7 +96,7 @@ class SafeNavigationTests(unittest.TestCase):
         driver = MagicMock()
         driver.get.side_effect = lambda url: setattr(driver, "current_url", url)
         with tempfile.TemporaryDirectory() as tmp:
-            with patch.object(MyketCrawler, "_build_driver", return_value=driver):
+            with patch("crawler.require_provider_permission"), patch.object(MyketCrawler, "_build_driver", return_value=driver):
                 crawler = MyketCrawler(Path(tmp) / "apps.db", max_apps=1)
             with patch.object(crawler, "_sleep_ms"):
                 with patch("crawler.create_app_details_from_html", side_effect=ValueError("Broken markup")) as parser:
@@ -106,7 +119,7 @@ class SafeNavigationTests(unittest.TestCase):
         saved_app.name = "Valid"
         saved_app.version = "1"
         with tempfile.TemporaryDirectory() as tmp:
-            with patch.object(MyketCrawler, "_build_driver", return_value=driver):
+            with patch("crawler.require_provider_permission"), patch.object(MyketCrawler, "_build_driver", return_value=driver):
                 crawler = MyketCrawler(Path(tmp) / "apps.db")
             with patch.object(crawler, "_sleep_ms"):
                 with patch("crawler.create_app_details_from_html", side_effect=[

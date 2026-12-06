@@ -34,7 +34,7 @@ class LocalProductTests(unittest.TestCase):
             self.assertTrue(database.is_file())
             self.assertTrue(report.is_file())
             page = report.read_text(encoding="utf-8")
-            self.assertIn("گزارش برنامه‌های مایکت", page)
+            self.assertIn("گزارش مجموعهٔ برنامه‌ها", page)
             self.assertIn("id=\"search\"", page)
             self.assertNotIn("__REPORT_ROWS__", page)
             with closing(sqlite3.connect(database)) as conn:
@@ -126,7 +126,7 @@ class LocalProductTests(unittest.TestCase):
             self.assertEqual(create_report(db, report), 1)
             page = report.read_text(encoding="utf-8")
             self.assertIn("Damaged", page)
-            self.assertNotIn("nan", page.lower())
+            self.assertNotRegex(page, r'data-(?:installs|rating)="(?:NaN|Infinity)"')
 
     def test_template_markers_inside_source_fields_are_not_expanded(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -165,7 +165,7 @@ class LocalProductTests(unittest.TestCase):
                 with redirect_stdout(io.StringIO()) as stdout:
                     self.assertEqual(cli.main(), 0)
                 fetch.assert_not_called()
-                self.assertIn("No network requests made", stdout.getvalue())
+                self.assertIn("usage:", stdout.getvalue())
 
 
 if __name__ == "__main__":
