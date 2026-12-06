@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.0.0
 
 - Disable live collection pending verified provider authorization and remove live smoke from ordinary CI.
 - Add an atomic versioned JSON export and stream the existing CSV format.

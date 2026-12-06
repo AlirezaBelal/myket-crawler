@@ -2,9 +2,9 @@
 
 # خزشگر مایکت | Myket Crawler
 
-**A local Python and Selenium tool for collecting permitted public Myket app metadata into SQLite.**
+**Offline Python software for reviewing local app metadata in SQLite and an interactive Persian report.**
 
-[Product website](https://alirezabelal.ir/myket-crawler/) · [Source repository](https://github.com/AlirezaBelal/myket-crawler) · [Portfolio overview](https://alirezabelal.ir/work/lab/myket-crawler/) · [راهنمای سریع فارسی](QUICKSTART.fa.md)
+[Source repository](https://github.com/AlirezaBelal/myket-crawler) · [Portfolio overview](https://alirezabelal.ir/work/lab/myket-crawler/) · [راهنمای سریع فارسی](QUICKSTART.fa.md)
 
 ## Offline operation
 
@@ -23,7 +23,7 @@ Open the HTML directly in a browser. The report includes up to 500 records by de
 [Security](SECURITY.md) · [Privacy](PRIVACY.md) · [Maintenance](MAINTENANCE.md) · [Changelog](CHANGELOG.md)
 
 
-Myket Crawler runs on your computer. It is an independent project, not an official Myket service. The hosted product website documents the software; it does not run a crawler, accept datasets, or connect to the marketplace.
+Myket Crawler runs on your computer. It is an independent project, not an official Myket service.
 
 ## Try it offline
 
@@ -68,17 +68,16 @@ python src/main.py --db data/my-run.db --report data/my-report.html
 python src/main.py --db data/my-run.db --export-csv data/my-apps.csv
 ```
 
-Reports are standalone Persian RTL HTML with search, category filtering, sorting, and theme controls. Exports are written atomically and omit developer phone and email fields. Raw SQLite data may contain optional developer contacts; keep it private and assess obligations before sharing. The hosted product website is documentation, not an online analytics tool.
+Reports are standalone Persian RTL HTML with search, category filtering, sorting, and theme controls. Exports are written atomically and omit developer phone and email fields. Raw SQLite data may contain optional developer contacts; keep it private and assess obligations before sharing.
 
 ## Supported behavior
 
-- Selenium browser navigation for public app or game listings, when deliberately invoked.
-- Category, subcategory, app-count, and navigation limits.
-- Package validation, duplicate handling, failure-aware stopping, and SQLite persistence.
-- Offline synthetic demo, local HTML report, and CSV export.
-- Python 3.11+ support, with deterministic tests on Ubuntu and Windows in GitHub Actions.
+- Review app data offline using search, filtering, sorting and pagination.
+- Import CSV or versioned JSON in the local report.
+- Export SQLite records to CSV and JSON.
+- Run a fictional demo with Python 3.11 or newer.
 
-Myket markup and access conditions can change. The collector is best-effort and does not promise exhaustive coverage. Never bypass authentication, CAPTCHA, rate limits, or anti-bot controls.
+Live collection, historical provenance, redistribution and current live DOM compatibility are outside the verified offline scope.
 
 ## Documentation and development
 
@@ -92,7 +91,7 @@ Run the offline checks:
 ```bash
 python -m compileall -q src tests
 python -m unittest discover -s tests -v
-node --test tests/test_report_import.cjs tests/test_product_site.mjs
+node --test tests/test_report_import.cjs
 ```
 
 CI uses local fixtures and never runs live smoke.
@@ -101,12 +100,11 @@ CI uses local fixtures and never runs live smoke.
 
 ```text
 src/                  Python CLI, Selenium adapter, parser, SQLite, local reports
-tests/                Offline regression, importer, product-site and visual checks
-site/                 Static product website published through GitHub Pages
+tests/                Offline regression, importer and visual checks
 scripts/              Local launch helpers
 data/                 Ignored local databases and generated reports
 ```
 
-The Pages site uses only local static assets and browser navigation to public documentation links. It adds no telemetry, analytics, runtime package, or backend.
+Development is in maintenance mode. The former standalone project site has been retired. The portfolio overview and repository are the public entry points.
 
 Licensed under [MIT](LICENSE).

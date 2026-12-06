@@ -11,16 +11,13 @@ permissions:
 
 jobs:
   unit-tests:
-    name: unit-tests (${{ matrix.check_os || matrix.os }}, ${{ matrix.python-version }})
+    name: unit-tests (${{ matrix.os }}, ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-22.04
-            python-version: "3.9"
-            check_os: ubuntu-latest
           - os: ubuntu-latest
             python-version: "3.11"
           - os: ubuntu-latest
@@ -54,8 +51,6 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Test browser-local import parser
         run: node --test tests/test_report_import.cjs
-      - name: Test static product website
-        run: node --test tests/test_product_site.mjs
       - name: Offline product CLI smoke (synthetic data only)
         run: |
           python src/main.py --demo --db artifacts/product-demo.db
