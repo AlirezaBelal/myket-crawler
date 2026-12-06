@@ -66,7 +66,7 @@ h1{font-size:clamp(30px,3.65vw,55px);line-height:1.38;letter-spacing:-.055em;mar
 h1 span{color:var(--teal)}
 .introduction{color:var(--ink-soft);font-size:13px;max-width:670px;line-height:2.15;margin:0}
 .heading-aside{text-align:left;display:flex;flex-direction:column;align-items:flex-end;gap:6px;white-space:nowrap;padding-bottom:5px}
-.report-mode{font-size:11px;color:#0b887c;font-weight:800;background:var(--teal-pale);padding:8px 13px;border-radius:100px}
+.report-mode{font-size:11px;color:#135b50;font-weight:800;background:var(--teal-pale);padding:8px 13px;border-radius:100px}
 .report-subtitle{color:var(--muted);font-size:11px}
 .hero{border-radius:23px;background:linear-gradient(115deg,#192945 0%,#142d42 51%,#0d555b 100%);min-height:269px;position:relative;display:flex;align-items:center;overflow:hidden;isolation:isolate;box-shadow:0 20px 55px rgba(27,65,80,.12);margin-bottom:35px}
 .hero:before{content:"";position:absolute;inset:0;background:radial-gradient(circle at 33% 120%,#33ccae36,transparent 45%),radial-gradient(circle at 82% 22%,#398fdf18,transparent 37%);pointer-events:none}
@@ -262,7 +262,7 @@ td small { display:block; color:var(--muted); }
 }
 
 /* WebKit can retain inherited light-mode text during a full-page paint. */
-:root[data-theme="dark"] :is(h1, h2, .metric-number, .local-data-tools label, .local-data-tools input, .bar-info > span, #report-page) {
+:root[data-theme="dark"] :is(h1, h2, .metric-number, .local-data-tools label, .local-data-tools input, .bar-info > span, #report-page, bdi) {
   color: var(--ink);
 }
 :root[data-theme="dark"] .metric-card.primary .metric-number { color:#78ebce; }
