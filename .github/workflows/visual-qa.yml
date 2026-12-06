@@ -15,9 +15,13 @@ permissions:
   contents: read
 
 jobs:
-  chromium-report:
+  offline-report:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -27,14 +31,16 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install "playwright>=1.50,<2"
-          python -m playwright install --with-deps chromium
-      - name: Render demo and verify four viewports, filters and theme
+          python -m playwright install --with-deps ${{ matrix.browser }}
+      - name: Render demo and verify seven viewports, filters and theme
+        env:
+          MYKET_QA_BROWSER: ${{ matrix.browser }}
         run: python tests/visual_qa.py
       - name: Upload responsive screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: myket-offline-design-previews
+          name: myket-offline-design-previews-${{ matrix.browser }}
           path: artifacts/visual-qa/
           if-no-files-found: warn
           retention-days: 7

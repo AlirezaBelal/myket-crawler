@@ -6,6 +6,8 @@ No CafeBazaar requests are made.
 from pathlib import Path
 import subprocess
 import sys
+import json
+import os
 import tempfile
 
 from playwright.sync_api import sync_playwright
@@ -26,7 +28,9 @@ def main():
         )
         report = database.with_name("example-report.html")
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(headless=True)
+            engine = os.environ.get("MYKET_QA_BROWSER", "chromium")
+            executable = os.environ.get("MYKET_QA_EXECUTABLE") or None
+            browser = getattr(playwright, engine).launch(headless=True, executable_path=executable)
             try:
                 for label, width, height in (
                     ("desktop-1920", 1920, 1080),
@@ -44,8 +48,13 @@ def main():
                     page.on("request", lambda request: external.append(request.url) if request.url.startswith(("http:", "https:")) else None)
                     page.goto(report.resolve().as_uri(), wait_until="load")
                     page.locator("#inventory").scroll_into_view_if_needed()
-                    assert page.locator("#apps tbody tr").count() == 12
-                    assert page.locator("#apps tbody tr:visible").count() == 12
+                    assert page.locator("#apps tbody tr").count() == (8 if width <= 760 else 12)
+                    assert page.locator("#apps tbody tr:visible").count() == (8 if width <= 760 else 12)
+                    if width <= 760:
+                        page.locator("#next-page").click()
+                        assert page.locator("#apps tbody tr:visible").count() == 4
+                        page.locator("#previous-page").click()
+                        assert page.locator("#apps tbody tr:visible").count() == 8
                     overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
                     assert overflow <= 1, "horizontal overflow {}px on {}".format(overflow, label)
                     assert not external, "Report attempted external network access: {}".format(external)
@@ -92,6 +101,51 @@ def main():
                         page.locator("#reset-local-data").click()
                         assert page.locator("#apps tbody tr:visible").count() == 12
                         assert "ساختگی" in page.locator(".report-mode").inner_text()
+                        cancelled = page.locator("#cancel-local-data")
+                        page.evaluate("""() => {
+                            const original = File.prototype.arrayBuffer;
+                            File.prototype.arrayBuffer = function () {
+                                if (this.name === "slow.csv") {
+                                    return new Promise(resolve => {
+                                        window.finishRead = async () => resolve(await original.call(this));
+                                    });
+                                }
+                                return original.call(this);
+                            };
+                        }""")
+                        page.locator("#local-data-file").set_input_files({
+                            "name": "slow.csv", "mimeType": "text/csv", "buffer": import_file.read_bytes()
+                        })
+                        cancelled.click()
+                        page.evaluate("window.finishRead()")
+                        assert page.locator("#apps tbody tr").count() == 12
+                        assert "لغو" in page.locator("#local-data-status").inner_text()
+
+                        large_report = {
+                            "schema_version": 1,
+                            "records": [
+                                {"package_name": f"test.synthetic.app_{i}", "name": f"Fixture {i:04d}",
+                                 "category": "Synthetic", "average_score": 0, "comment_count": None,
+                                 "installation_count": i, "download_kind": "unknown-quality",
+                                 "version": None, "last_update": None, "source": "myket"}
+                                for i in range(5000)
+                            ]
+                        }
+                        page.locator("#local-data-file").set_input_files({
+                            "name": "large.json", "mimeType": "application/json",
+                            "buffer": json.dumps(large_report).encode("utf-8")
+                        })
+                        page.wait_for_function("document.querySelector('#local-data-status').textContent.includes('فقط در این زبانه پردازش شد.')")
+                        assert page.locator("#apps tbody tr").count() == 25
+                        page.locator("#next-page").click()
+                        assert page.locator("#apps tbody tr").count() == 25
+                        assert page.locator(".app-title").first.inner_text() == "Fixture 0025"
+                        page.locator("#search").fill("Fixture 4999")
+                        assert page.locator("#apps tbody tr").count() == 1
+                        assert page.locator("#next-page").is_disabled()
+                        page.locator("#reset-local-data").click()
+                        assert page.locator("#apps tbody tr").count() == 12
+
                     page.close()
             finally:
                 browser.close()

@@ -6,8 +6,22 @@
   const REQUIRED = ["package_name", "name", "category", "installation_count", "average_score", "version", "last_update"];
   const COLUMNS = ["package_name", "name", "category", "sub_category", "installation_count", "average_score", "comment_count", "version", "last_update", "source"];
 
+  function calendarDate(value) {
+    if (!value || value === "0") return "";
+    if (/^\d{9,10}$/.test(value)) {
+      const options = { timeZone: "Asia/Tehran", year: "numeric", month: "2-digit", day: "2-digit" };
+      return new Intl.DateTimeFormat("en-CA", options).format(new Date(Number(value) * 1000));
+    }
+    const date = new Date(value + "T00:00:00Z");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
+      throw new Error("تاریخ نامعتبر است.");
+    }
+    return value;
+  }
+
   function validateRecords(records) {
     if (!Array.isArray(records) || records.length > MAX_ROWS) throw new Error("حداکثر ۵۰۰۰ ردیف قابل پردازش است.");
+    const seen = new Set();
     return records.map((record, index) => {
       if (!record || typeof record !== "object" || Array.isArray(record)) throw new Error("ساختار ردیف " + (index + 1) + " معتبر نیست.");
       for (const key of REQUIRED) {
@@ -19,28 +33,39 @@
         return value;
       };
       const integer = (key) => {
-        const raw = record[key] == null || record[key] === "" ? "0" : String(record[key]).trim();
+        const raw = record[key] == null || record[key] === "" ? null : String(record[key]).trim();
+        if (raw === null) return null;
         if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) throw new Error("عدد نامعتبر در ستون " + key + "، ردیف " + (index + 1));
         return Number(raw);
       };
-      const ratingRaw = record.average_score == null || record.average_score === "" ? "0" : String(record.average_score).trim();
-      const rating = Number(ratingRaw);
-      if (!/^(?:\d+)(?:\.\d+)?$/.test(ratingRaw) || !Number.isFinite(rating) || rating < 0 || rating > 5) {
+      const ratingRaw = record.average_score == null || record.average_score === "" ? null : String(record.average_score ?? "").trim();
+      const rating = ratingRaw === null ? null : Number(ratingRaw);
+      if (ratingRaw !== null && (!/^\d+(?:\.\d+)?$/.test(ratingRaw) || !Number.isFinite(rating) || rating < 0 || rating > 5)) {
         throw new Error("امتیاز باید عددی بین صفر و پنج باشد؛ ردیف " + (index + 1));
       }
       const packageName = text("package_name", 200);
       const name = text("name", 300);
-      if (!packageName || !name) throw new Error("شناسه و نام برنامه در ردیف " + (index + 1) + " الزامی است.");
+      if (!/^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$/.test(packageName) || !name) throw new Error("شناسه و نام برنامه در ردیف " + (index + 1) + " الزامی است.");
+      const source = text("source", 64).toLowerCase() || "unknown";
+      if (!["myket", "bazar", "unknown"].includes(source)) throw new Error("منبع داده معتبر نیست.");
+      const identity = JSON.stringify([source, packageName]);
+      if (seen.has(identity)) throw new Error("شناسه و منبع تکراری‌اند.");
+      seen.add(identity);
+      const downloads = integer("installation_count");
+      const kind = record.download_kind ?? (downloads === null ? "unknown-value" : "unknown-quality");
+      const validKinds = downloads === null ? ["unknown-value", "invalid"] : ["exact", "approximate", "lower_bound", "unknown-quality"];
+      if (!validKinds.includes(kind)) throw new Error("وضعیت دقت با مقدار دانلود سازگار نیست.");
       return {
         package_name: packageName, name,
         category: text("category", 160) || "نامشخص",
         sub_category: text("sub_category", 160),
-        installation_count: integer("installation_count"),
+        installation_count: downloads,
+        download_kind: kind,
         average_score: rating,
         comment_count: integer("comment_count"),
         version: text("version", 100),
-        last_update: text("last_update", 64),
-        source: text("source", 64)
+        last_update: calendarDate(text("last_update", 64)),
+        source
       };
     });
   }
@@ -95,8 +120,32 @@
     if (typeof source !== "string") throw new Error("محتوای JSON متنی نیست.");
     if (new TextEncoder().encode(source).length > MAX_BYTES) throw new Error("حجم فایل نباید از ۵ مگابایت بیشتر باشد.");
     let value;
-    try { value = JSON.parse(source); } catch (_) { throw new Error("ساختار JSON قابل خواندن نیست."); }
-    const records = Array.isArray(value) ? value : value && (value.app_details || value.records);
+    const input = source.replace(/^\uFEFF/, "");
+    try { value = JSON.parse(input); } catch (_) { throw new Error("ساختار JSON قابل خواندن نیست."); }
+    // Scan the already validated token stream before JSON.parse's last-key-wins result is used.
+    const objects = [];
+    for (const token of input.matchAll(/"(?:[^"\\]|\\.)*"\s*:?|[{}]/g)) {
+      if (token[0] === "{") objects.push(new Set());
+      else if (token[0] === "}") objects.pop();
+      else if (token[0].endsWith(":")) {
+        const key = JSON.parse(token[0].slice(0, -1));
+        const keys = objects[objects.length - 1];
+        if (keys.has(key)) throw new Error("کلید JSON تکراری است.");
+        keys.add(key);
+      }
+    }
+    let records = value;
+    if (value && !Array.isArray(value) && typeof value === "object") {
+      const keys = Object.keys(value);
+      if (Object.hasOwn(value, "schema_version")) {
+        if (value.schema_version !== 1 || keys.length !== 2 || !Object.hasOwn(value, "records")) {
+          throw new Error("نسخه یا ساختار قرارداد JSON معتبر نیست.");
+        }
+        records = value.records;
+      } else {
+        records = keys.length === 1 && (value.records || value.app_details);
+      }
+    }
     if (!Array.isArray(records)) throw new Error("JSON باید آرایه‌ای از ردیف‌های app_details یا records باشد.");
     return validateRecords(records);
   }
@@ -120,18 +169,24 @@
   const theme = document.getElementById("theme-toggle");
   const importInput = document.getElementById("local-data-file");
   const importStatus = document.getElementById("local-data-status");
+  const cancelData = document.getElementById("cancel-local-data");
+  let importGeneration = 0;
   const resetData = document.getElementById("reset-local-data");
   const reportMode = document.querySelector(".report-mode");
-  let categoryBars = document.querySelector(".category-bars");
-  let metrics = Array.from(document.querySelectorAll(".metric-number"));
+  const categoryBars = document.querySelector(".category-bars");
+  const metrics = Array.from(document.querySelectorAll(".metric-number"));
   const tableCount = document.querySelector(".table-count");
   const originalRows = Array.from(tbody.querySelectorAll("tr"));
   let activeRows = originalRows.slice();
   const originalOptions = Array.from(category.options).map((option) => option.cloneNode(true));
-  const originalBars = categoryBars.cloneNode(true);
-  const originalMetrics = metrics.map((node) => node.cloneNode(true));
   const originalMode = reportMode.textContent;
   const originalCount = tableCount.textContent;
+  const previous = document.getElementById("previous-page");
+  const next = document.getElementById("next-page");
+  const pageNumber = document.getElementById("report-page");
+  const mobile = window.matchMedia("(max-width: 760px)");
+  let page = 0;
+
 
   function normalize(value) {
     return String(value || "").normalize("NFKC")
@@ -143,22 +198,34 @@
     const selected = category.value;
     const order = sort.value;
     const rows = activeRows.slice();
-    if (order === "installs") rows.sort((a, b) => Number(b.dataset.installs) - Number(a.dataset.installs));
-    else if (order === "rating") rows.sort((a, b) => Number(b.dataset.rating) - Number(a.dataset.rating));
+    const numericKey = { installs: "installs", rating: "rating" }[order];
+    if (numericKey) rows.sort((a, b) => {
+      const first = a.dataset[numericKey];
+      const second = b.dataset[numericKey];
+      return Number(first === "") - Number(second === "") || Number(second) - Number(first);
+    });
     else rows.sort((a, b) => a.dataset.name.localeCompare(b.dataset.name, "fa"));
-    let visible = 0;
-    for (const row of rows) {
+    const matches = rows.filter((row) => {
       const matchesText = !query || normalize(row.dataset.search).includes(query);
       const matchesCategory = !selected || row.dataset.category === selected;
-      row.hidden = !(matchesText && matchesCategory);
-      if (!row.hidden) visible++;
-      tbody.appendChild(row);
-    }
-    empty.hidden = visible !== 0;
-    results.textContent = visible.toLocaleString("fa-IR") + " نتیجه از " + activeRows.length.toLocaleString("fa-IR") + " برنامه";
+      return matchesText && matchesCategory;
+    });
+    const pageSize = mobile.matches ? 8 : 25;
+    const pages = Math.max(1, Math.ceil(matches.length / pageSize));
+    page = Math.min(page, pages - 1);
+    tbody.replaceChildren(...matches.slice(page * pageSize, (page + 1) * pageSize));
+    previous.disabled = page === 0;
+    next.disabled = page === pages - 1;
+    pageNumber.textContent = (page + 1).toLocaleString("fa-IR") + " از " + pages.toLocaleString("fa-IR");
+    empty.hidden = matches.length !== 0;
+    results.textContent = matches.length.toLocaleString("fa-IR") + " نتیجه از " + activeRows.length.toLocaleString("fa-IR") + " برنامه";
+    updateSummary(matches.map((row) => ({
+      category: row.dataset.category,
+      average_score: row.dataset.rating === "" ? null : Number(row.dataset.rating)
+    })));
   }
   function clearFilters() {
-    search.value = ""; category.value = ""; sort.value = "name"; update(); search.focus();
+    search.value = ""; category.value = ""; sort.value = "name"; page = 0; update();
   }
   function textCell(value, className, dir) {
     const cell = document.createElement("td");
@@ -172,8 +239,8 @@
     tr.dataset.name = record.name;
     tr.dataset.search = [record.name, record.package_name, record.category, record.sub_category].join(" ");
     tr.dataset.category = record.category;
-    tr.dataset.installs = String(record.installation_count);
-    tr.dataset.rating = String(record.average_score);
+    tr.dataset.installs = String(record.installation_count ?? "");
+    tr.dataset.rating = String(record.average_score ?? "");
     const appCell = textCell("", "app-cell");
     appCell.dataset.label = "اپلیکیشن";
     const details = document.createElement("div"); details.className = "app-details";
@@ -186,31 +253,45 @@
     const categoryCell = document.createElement("td"); categoryCell.dataset.label = "دسته‌بندی";
     const pill = document.createElement("span"); pill.className = "category-pill"; pill.dir = "auto"; pill.textContent = record.category;
     categoryCell.append(pill); tr.append(categoryCell);
-    tr.append(textCell(record.installation_count.toLocaleString("fa-IR"), "data-num", "ltr"));
+    const downloadCell = textCell(record.installation_count?.toLocaleString("fa-IR") ?? "—", "data-num");
+    downloadCell.dataset.label = "دانلود گزارش‌شده";
+    const quality = document.createElement("small");
+    quality.textContent = ({
+      exact: "دقیق", approximate: "تقریباً", lower_bound: "حداقل",
+      "unknown-quality": "دقت نامشخص", "unknown-value": "مقدار نامشخص", invalid: "نامعتبر"
+    })[record.download_kind];
+    downloadCell.append(" · ", quality);
+    tr.append(downloadCell);
     const ratingCell = document.createElement("td"); ratingCell.dataset.label = "امتیاز";
     const ratingChip = document.createElement("span"); ratingChip.className = "rating-chip";
     const star = document.createElement("span"); star.className = "rating-star"; star.setAttribute("aria-hidden", "true"); star.textContent = "★";
-    ratingChip.append(star, document.createTextNode(record.average_score ? record.average_score.toFixed(1) : "—"));
+    ratingChip.append(star, document.createTextNode(record.average_score === null ? "—" : record.average_score.toFixed(1)));
     ratingCell.append(ratingChip); tr.append(ratingCell);
-    tr.append(textCell(record.version || "—", "data-num", "ltr"));
-    tr.append(textCell(record.last_update || "—", "data-num", "ltr"));
+    for (const [label, value, dir] of [
+      ["نظرات", record.comment_count?.toLocaleString("fa-IR"), "auto"],
+      ["نسخه", record.version, "auto"], ["به‌روزرسانی", record.last_update, "ltr"]
+    ]) {
+      const cell = textCell("", "data-num");
+      cell.dataset.label = label;
+      const isolated = document.createElement("bdi");
+      isolated.textContent = value || "—";
+      isolated.dir = value ? dir : "auto";
+      cell.append(isolated);
+      tr.append(cell);
+    }
     return tr;
   }
   function updateSummary(records) {
-    const categories = new Map(); let installs = 0, score = 0, rated = 0;
+    const categories = new Map(); let score = 0, rated = 0;
     for (const record of records) {
       categories.set(record.category, (categories.get(record.category) || 0) + 1);
-      installs += record.installation_count;
-      if (record.average_score > 0) { score += record.average_score; rated++; }
+      if (record.average_score !== null) { score += record.average_score; rated++; }
     }
     metrics[0].textContent = records.length.toLocaleString("fa-IR");
     metrics[1].textContent = categories.size.toLocaleString("fa-IR");
-    metrics[2].textContent = installs.toLocaleString("fa-IR");
-    metrics[3].replaceChildren(document.createTextNode((rated ? score / rated : 0).toFixed(1) + " "));
-    const small = document.createElement("small"); small.textContent = "/ ۵"; metrics[3].append(small);
-    tableCount.textContent = records.length.toLocaleString("fa-IR") + " برنامه";
+    metrics[2].textContent = rated ? (score / rated).toLocaleString("fa-IR", { maximumFractionDigits: 2 }) + " / ۵" : "نامشخص";
     categoryBars.replaceChildren();
-    const sorted = Array.from(categories.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const sorted = Array.from(categories.entries()).sort((a, b) => b[1] - a[1]);
     for (const [label, count] of sorted) {
       const percent = records.length ? Math.round(100 * count / records.length) : 0;
       const item = document.createElement("div"); item.className = "category-row";
@@ -231,17 +312,21 @@
     for (const name of Array.from(new Set(records.map((record) => record.category))).sort((a, b) => a.localeCompare(b, "fa"))) {
       const option = document.createElement("option"); option.value = name; option.textContent = name; options.push(option);
     }
-    category.replaceChildren(...options); updateSummary(records);
+    category.replaceChildren(...options);
+    tableCount.textContent = records.length.toLocaleString("fa-IR") + " برنامه";
     reportMode.textContent = "فایل محلی شما · بدون بارگذاری";
     importStatus.textContent = records.length.toLocaleString("fa-IR") + " ردیف فقط در این زبانه پردازش شد.";
     resetData.disabled = false; clearFilters();
   }
+  function invalidateImport() {
+    importGeneration += 1;
+    importInput.value = "";
+    cancelData.hidden = true;
+  }
   function restoreReport() {
+    invalidateImport();
     activeRows = originalRows.slice(); tbody.replaceChildren(...originalRows);
     category.replaceChildren(...originalOptions.map((option) => option.cloneNode(true)));
-    categoryBars.replaceWith(originalBars.cloneNode(true)); categoryBars = document.querySelector(".category-bars");
-    originalMetrics.forEach((metric, index) => metrics[index].replaceWith(metric.cloneNode(true)));
-    metrics = Array.from(document.querySelectorAll(".metric-number"));
     reportMode.textContent = originalMode; tableCount.textContent = originalCount;
     resetData.disabled = true; importInput.value = "";
     importStatus.textContent = "گزارش اصلی بازیابی شد؛ هیچ فایلی ذخیره نشده است.";
@@ -249,20 +334,44 @@
   }
   importInput.addEventListener("change", async function () {
     const file = importInput.files && importInput.files[0]; if (!file) return;
-    if (file.size > window.ReportImport.MAX_BYTES) { importStatus.textContent = "حجم فایل نباید از ۵ مگابایت بیشتر باشد."; importInput.value = ""; return; }
+    invalidateImport();
+    const generation = importGeneration;
+    if (file.size > window.ReportImport.MAX_BYTES) {
+      importStatus.textContent = "حجم فایل نباید از ۵ مگابایت بیشتر باشد.";
+      return;
+    }
+    cancelData.hidden = false;
     importStatus.textContent = "در حال خواندن فایل روی همین دستگاه…";
     try {
-      const source = await file.text();
+      const source = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+      if (generation !== importGeneration) return;
       const extension = file.name.toLowerCase().split(".").pop();
       const records = extension === "json" ? window.ReportImport.parseJson(source) :
         extension === "csv" ? window.ReportImport.parseCsv(source) : (() => { throw new Error("فقط فایل CSV یا JSON پذیرفته می‌شود."); })();
       applyRecords(records);
     } catch (error) {
-      importStatus.textContent = error instanceof Error ? error.message : "فایل قابل پردازش نیست.";
-    } finally { importInput.value = ""; }
+      if (generation === importGeneration) {
+        importStatus.textContent = error instanceof Error ? error.message : "فایل قابل پردازش نیست.";
+      }
+    } finally {
+      if (generation === importGeneration) invalidateImport();
+    }
+  });
+  cancelData.addEventListener("click", function () {
+    invalidateImport();
+    importStatus.textContent = "خواندن فایل لغو شد؛ داده و فیلترهای قبلی حفظ شدند.";
+    importInput.focus();
   });
   resetData.addEventListener("click", restoreReport);
-  search.addEventListener("input", update); category.addEventListener("change", update); sort.addEventListener("change", update);
+  window.addEventListener("pagehide", restoreReport);
+  function restartPages() { page = 0; update(); }
+  search.addEventListener("input", restartPages);
+  category.addEventListener("change", restartPages);
+  sort.addEventListener("change", restartPages);
+  mobile.addEventListener("change", restartPages);
+  previous.addEventListener("click", () => { page--; update(); });
+  next.addEventListener("click", () => { page++; update(); });
+  update();
   reset.addEventListener("click", clearFilters); emptyReset.addEventListener("click", clearFilters);
   theme.addEventListener("click", function () {
     const dark = document.documentElement.getAttribute("data-theme") !== "dark";

@@ -1,14 +1,33 @@
-# Myket Crawler
+<img src="src/assets/myket-mark.svg" width="40" height="40" alt="">
+
+# خزشگر مایکت | Myket Crawler
 
 **A local Python and Selenium tool for collecting permitted public Myket app metadata into SQLite.**
 
 [Product website](https://alirezabelal.ir/myket-crawler/) · [Source repository](https://github.com/AlirezaBelal/myket-crawler) · [Portfolio overview](https://alirezabelal.ir/work/lab/myket-crawler/) · [راهنمای سریع فارسی](QUICKSTART.fa.md)
 
+## Offline operation
+
+Python 3.11 or newer is the supported target for the offline release. Live collection is disabled pending verified provider authorization. The retained Selenium engine is exercised with local fixtures.
+
+```sh
+python -m pip install -r requirements.txt
+python src/main.py --demo --db demo.db
+python src/main.py --db demo.db --report report.html
+python src/main.py --db demo.db --export-csv apps.csv
+python src/main.py --db demo.db --export-json apps.json
+```
+
+Open the HTML directly in a browser. The report includes up to 500 records by default and has a 1,000-row cap. Local CSV and JSON imports accept up to 5 MiB and 5,000 rows. Exported CSV retains the ten-column UTF-8 BOM contract. Versioned JSON uses `schema_version: 1` and includes download quality.
+
+[Security](SECURITY.md) · [Privacy](PRIVACY.md) · [Maintenance](MAINTENANCE.md) · [Changelog](CHANGELOG.md)
+
+
 Myket Crawler runs on your computer. It is an independent project, not an official Myket service. The hosted product website documents the software; it does not run a crawler, accept datasets, or connect to the marketplace.
 
 ## Try it offline
 
-Requires Python 3.9 or newer. The demo creates 12 fictional app records in a local SQLite database and a Persian right-to-left report. It does not launch Selenium or make a network request.
+Requires Python 3.11 or newer. The demo creates 12 fictional app records in a local SQLite database and a Persian right-to-left report. It does not launch Selenium or make a network request.
 
 ```bash
 git clone https://github.com/AlirezaBelal/myket-crawler.git
@@ -36,25 +55,9 @@ python src/main.py --demo
 
 Open `data/demo-report.html`. To use a different output path on a later demo run, provide a new database path, such as `--db data/demo-2.db`. The demo will not overwrite an existing default database.
 
-## Run a small permitted collection
+## Live collection policy
 
-Live collection requires Chrome or Chromium. Selenium Manager can find a compatible browser driver on supported systems. Before collecting anything, verify that your intended access and use comply with Myket's current terms and access rules.
-
-**Windows PowerShell**
-
-```powershell
-.venv\Scripts\python.exe src\main.py --section apps --category-limit 1 --subcategory-limit 1 --max-apps 3 --max-navigations 20
-```
-
-**macOS or Linux** (with the virtual environment activated)
-
-```bash
-python src/main.py --section apps --category-limit 1 --subcategory-limit 1 --max-apps 3 --max-navigations 20
-```
-
-This requests at most three successful saves and permits at most 20 Selenium `driver.get()` navigations across discovery, category, collection, and detail pages. It is not a total HTTP request cap: browser subresources, redirects, and page-initiated requests are outside that counter. The ordinary bounded-run default is 100 navigations; do not use `--full` without permission and independent rate controls. Running without arguments never starts a crawl.
-
-The default database is `data/myket_results.db`. A partial or budget-stopped run exits nonzero while preserving saved rows. A successful exit does not establish complete catalogue coverage.
+Live collection returns a controlled refusal before starting Chrome. The engine retains a hard cap of 100 attempted Selenium navigations per run, including failed attempts. This cap excludes browser subresources and HTTP redirects.
 
 ## Local outputs
 
@@ -73,7 +76,7 @@ Reports are standalone Persian RTL HTML with search, category filtering, sorting
 - Category, subcategory, app-count, and navigation limits.
 - Package validation, duplicate handling, failure-aware stopping, and SQLite persistence.
 - Offline synthetic demo, local HTML report, and CSV export.
-- Python 3.9+ support, with deterministic tests on Ubuntu and Windows in GitHub Actions.
+- Python 3.11+ support, with deterministic tests on Ubuntu and Windows in GitHub Actions.
 
 Myket markup and access conditions can change. The collector is best-effort and does not promise exhaustive coverage. Never bypass authentication, CAPTCHA, rate limits, or anti-bot controls.
 
@@ -92,7 +95,7 @@ python -m unittest discover -s tests -v
 node --test tests/test_report_import.cjs tests/test_product_site.mjs
 ```
 
-The optional live smoke test is not run by CI and requires an explicit local decision: `python tests/live_smoke.py --yes-live`. Do not run it until access permission has been checked.
+CI uses local fixtures and never runs live smoke.
 
 ## Project layout
 

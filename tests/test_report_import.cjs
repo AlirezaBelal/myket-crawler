@@ -35,3 +35,17 @@ test("accepts empty report state and enforces row and byte caps", () => {
   const tooMany = Array.from({ length: MAX_ROWS + 1 }, () => ({ package_name: "ir.x", name: "x", category: "c", installation_count: 0, average_score: 0, version: "", last_update: "" }));
   assert.throws(() => parseJson(JSON.stringify(tooMany)), /۵۰۰۰/);
 });
+
+
+test("validates the versioned envelope, identity and download quality", () => {
+  const r = { package_name: "ir.example.app", name: "Synthetic", category: "Tools", installation_count: 0,
+    download_kind: "exact", average_score: null, version: "", last_update: "", source: " MYKET " };
+  const parse = (records, schema_version = 1) => parseJson(JSON.stringify({ schema_version, records }));
+  assert.equal(parse([r])[0].source, "myket");
+  assert.equal(parse([r])[0].average_score, null);
+  assert.throws(() => parse([r], 2), /نسخه/);
+  assert.throws(() => parse([r, { ...r, source: "myket" }]), /تکراری/);
+  assert.throws(() => parse([{ ...r, installation_count: null, download_kind: "lower_bound" }]), /دقت/);
+  assert.throws(() => parseJson('{"records":[],"records":[]}'), /تکراری/);
+  assert.throws(() => parseJson('{"records":[],"app_details":[]}'), /آرایه/);
+});
