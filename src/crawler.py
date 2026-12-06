@@ -19,6 +19,11 @@ MAX_CONSECUTIVE_FAILURES = 3
 DEFAULT_NAVIGATION_BUDGET = 100
 
 
+def require_provider_permission() -> None:
+    """This build has no verified provider authorization for live access."""
+    raise PermissionError("Live collection is disabled pending verified provider authorization.")
+
+
 class NavigationBudgetExceeded(RuntimeError):
     """An extra browser navigation was blocked before it was issued."""
 
@@ -81,7 +86,10 @@ class MyketCrawler:
     ):
         if max_navigations is not None and max_navigations <= 0:
             raise ValueError("max_navigations must be greater than zero")
-        self.max_navigations = max_navigations
+        require_provider_permission()
+        self.page_delay_ms = config.crawl_setting("MYKET_PAGE_DELAY_MS", 1200, 0, 60000)
+        self.app_delay_ms = config.crawl_setting("MYKET_APP_DELAY_MS", 250, 0, 60000)
+        self.max_navigations = min(max_navigations or DEFAULT_NAVIGATION_BUDGET, DEFAULT_NAVIGATION_BUDGET)
         self.navigations = 0
         self.budget_exhausted = False
         self.db_path = Path(db_path)
@@ -99,13 +107,13 @@ class MyketCrawler:
         options = Options()
         if headless:
             options.add_argument("--headless=new")
-        options.add_argument("--no-sandbox")
         options.add_argument("--disable-dev-shm-usage")
         options.add_argument("--window-size=1440,1200")
         options.add_argument("--lang=fa-IR")
+        timeout = config.crawl_setting("MYKET_PAGE_LOAD_TIMEOUT", 30, 1, 120)
         driver = webdriver.Chrome(options=options)
         try:
-            driver.set_page_load_timeout(config.PAGE_LOAD_TIMEOUT)
+            driver.set_page_load_timeout(timeout)
         except BaseException:
             try:
                 driver.quit()
@@ -134,7 +142,7 @@ class MyketCrawler:
         # Selenium subresources and HTTP redirects are not counted here.
         self.navigations += 1
         self.driver.get(url)
-        self._sleep_ms(config.PAGE_DELAY_MS)
+        self._sleep_ms(self.page_delay_ms)
         if not is_myket_url(self.driver.current_url):
             raise ValueError("Navigation left an allowed Myket URL")
 
@@ -241,7 +249,7 @@ class MyketCrawler:
                         "stopping further requests."
                     )
             finally:
-                self._sleep_ms(config.APP_DELAY_MS)
+                self._sleep_ms(self.app_delay_ms)
 
     def crawl_app_url(self, url: str) -> CrawlStats:
         if not is_app_url(url):

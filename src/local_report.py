@@ -3,18 +3,20 @@
 This module never makes network requests. All SQL queries are read-only except
 for the explicit synthetic demo builder, and the report omits developer contacts.
 """
+import base64
 import csv
 import html
-import math
+import json
 import os
 import re
 import sqlite3
 import tempfile
 from collections import Counter
 from contextlib import closing, contextmanager
-from datetime import datetime, timezone
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, Iterator, List
 
 from models.AppDetails import AppDetails, Source
 
@@ -55,7 +57,7 @@ def create_demo(db_path: Path) -> int:
     return len(examples)
 
 
-def _read_rows(db_path: Path, limit: int = 0) -> List[Dict]:
+def _iter_rows(db_path: Path, limit: int = 0, *, with_quality: bool = False) -> Iterator[Dict]:
     path = Path(db_path).expanduser().resolve()
     if not path.is_file():
         raise ValueError("SQLite file does not exist: {}".format(path))
@@ -66,12 +68,41 @@ def _read_rows(db_path: Path, limit: int = 0) -> List[Dict]:
         missing = set(COLUMNS) - found
         if missing:
             raise ValueError("Database does not contain the expected app_details schema")
-        query = "SELECT " + ", ".join(COLUMNS) + " FROM app_details ORDER BY name, package_name"
+        selection = ", ".join("app_details." + column for column in COLUMNS)
+        query = "SELECT " + selection + " FROM app_details"
+        if with_quality and connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_observation_meta'"
+        ).fetchone():
+            query = (
+                "SELECT " + selection + ", app_observation_meta.field_state_json FROM app_details "
+                "LEFT JOIN app_observation_meta USING (package_name, source)"
+            )
+        query += " ORDER BY app_details.name, app_details.package_name, app_details.source"
+        params = ()
         if limit:
-            rows = connection.execute(query + " LIMIT ?", (limit,)).fetchall()
-        else:
-            rows = connection.execute(query).fetchall()
-    return [dict(row) for row in rows]
+            query += " LIMIT ?"
+            params = (limit,)
+        for row in connection.execute(query, params):
+            record = dict(row)
+            if with_quality:
+                metadata = json.loads(record.pop("field_state_json", None) or "{}")
+                count = record["installation_count"]
+                if count is None:
+                    record["download_kind"] = "unknown-value"
+                elif type(count) is int and 0 <= count <= 2**53 - 1:
+                    record["download_kind"] = metadata.get("installation_count", {}).get("kind", "unknown-quality")
+                else:
+                    record["installation_count"] = None
+                    record["download_kind"] = "invalid"
+                for field, maximum in (("average_score", 5), ("comment_count", 2**53 - 1)):
+                    value = record[field]
+                    if not isinstance(value, (int, float)) or not 0 <= value <= maximum:
+                        record[field] = None
+            yield record
+
+
+def _read_rows(db_path: Path, limit: int) -> List[Dict]:
+    return list(_iter_rows(db_path, limit, with_quality=True))
 
 
 def _safe_int(value) -> int:
@@ -79,14 +110,6 @@ def _safe_int(value) -> int:
         return max(0, int(value or 0))
     except (TypeError, ValueError, OverflowError):
         return 0
-
-
-def _safe_rating(value) -> float:
-    try:
-        rating = float(value or 0)
-        return rating if math.isfinite(rating) and 0 <= rating <= 5 else 0.0
-    except (TypeError, ValueError, OverflowError):
-        return 0.0
 
 
 @contextmanager
@@ -126,13 +149,29 @@ def _safe_csv(value) -> str:
 
 
 def export_csv(db_path: Path, output: Path) -> int:
-    rows = _read_rows(db_path)
+    count = 0
     with _atomic_output(db_path, output, encoding="utf-8-sig", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(COLUMNS)
-        for row in rows:
-            writer.writerow([_safe_csv(row[column]) for column in COLUMNS])
-    return len(rows)
+        with closing(_iter_rows(db_path)) as rows:
+            for row in rows:
+                writer.writerow([_safe_csv(row[column]) for column in COLUMNS])
+                count += 1
+    return count
+
+
+def export_json(db_path: Path, output: Path) -> int:
+    count = 0
+    with _atomic_output(db_path, output, encoding="utf-8") as handle:
+        handle.write('{"schema_version":1,"records":[')
+        with closing(_iter_rows(db_path, with_quality=True)) as rows:
+            for row in rows:
+                if count:
+                    handle.write(",")
+                json.dump(row, handle, ensure_ascii=False, allow_nan=False)
+                count += 1
+        handle.write("]}\n")
+    return count
 
 
 def _format_int(value) -> str:
@@ -144,7 +183,7 @@ def _format_date(value) -> str:
         stamp = int(value or 0)
         if stamp <= 0:
             return "نامشخص"
-        return datetime.fromtimestamp(stamp, tz=timezone.utc).strftime("%Y-%m-%d")
+        return datetime.fromtimestamp(stamp, tz=ZoneInfo("Asia/Tehran")).strftime("%Y-%m-%d")
     except (OverflowError, OSError, TypeError, ValueError):
         return "نامشخص"
 
@@ -158,9 +197,7 @@ def create_report(db_path: Path, output: Path, limit: int = 500) -> int:
     rows = rows[:limit]
     total = len(rows)
     categories = Counter(str(row.get("category") or "نامشخص") for row in rows)
-    installs = sum(_safe_int(row.get("installation_count")) for row in rows)
-    ratings = [_safe_rating(row.get("average_score")) for row in rows]
-    ratings = [rating for rating in ratings if rating > 0]
+    ratings = [row["average_score"] for row in rows if row["average_score"] is not None]
     mean = sum(ratings) / len(ratings) if ratings else 0.0
 
     # The HTML remains a single self-contained, offline file. No external fonts,
@@ -169,6 +206,9 @@ def create_report(db_path: Path, output: Path, limit: int = 500) -> int:
     template = (resource_dir / "report_template.html").read_text(encoding="utf-8")
     style = (resource_dir / "report_style.css").read_text(encoding="utf-8")
     script = (resource_dir / "report_interactions.js").read_text(encoding="utf-8")
+    for marker, filename in (("__FONT_DATA__", "Vazirmatn.woff2"), ("__LOGO_DATA__", "myket-mark.svg")):
+        asset = (resource_dir / "assets" / filename).read_bytes()
+        style = style.replace(marker, base64.b64encode(asset).decode("ascii"))
 
     def fmt(value):
         return html.escape("" if value is None else str(value), quote=True)
@@ -179,9 +219,9 @@ def create_report(db_path: Path, output: Path, limit: int = 500) -> int:
         package = str(row.get("package_name") or "")
         category = str(row.get("category") or "نامشخص")
         version = str(row.get("version") or "—")
-        installs_value = _safe_int(row.get("installation_count"))
-        rating_value = _safe_rating(row.get("average_score"))
-        rating_text = "{:.1f}".format(rating_value) if rating_value else "—"
+        installs_value = row["installation_count"]
+        rating_value = row["average_score"]
+        rating_text = "{:.1f}".format(rating_value) if rating_value is not None else "—"
         search_text = " ".join((name, package, category, str(row.get("sub_category") or "")))
         table_rows.append(
             '<tr data-name="{name}" data-search="{search}" data-category="{category}" '
@@ -191,19 +231,25 @@ def create_report(db_path: Path, output: Path, limit: int = 500) -> int:
             '<span><strong class="app-title" dir="auto">{name}</strong>'
             '<small class="app-package" dir="ltr">{package}</small></span></div></td>'
             '<td data-label="دسته‌بندی"><span class="category-pill" dir="auto">{category}</span></td>'
-            '<td class="data-num" data-label="نصب">{formatted_installs}</td>'
+            '<td class="data-num" data-label="دانلود گزارش‌شده">{formatted_installs} <small>{download_label}</small></td>'
             '<td data-label="امتیاز"><span class="rating-chip"><span class="rating-star" aria-hidden="true">★</span>{rating_text}</span></td>'
-            '<td class="data-num" data-label="نسخه">{version}</td>'
-            '<td class="data-num" data-label="به‌روزرسانی">{updated}</td></tr>'.format(
+            '<td data-label="نظرات">{comments}</td>'
+            '<td class="data-num" data-label="نسخه"><bdi>{version}</bdi></td>'
+            '<td class="data-num" data-label="به‌روزرسانی"><bdi>{updated}</bdi></td></tr>'.format(
                 name=fmt(name),
                 search=fmt(search_text),
                 category=fmt(category),
-                installs=installs_value,
-                rating=rating_value,
+                installs=fmt(installs_value),
+                rating=fmt(rating_value),
                 tint=idx % 4,
                 initial=fmt(name[:1]),
                 package=fmt(package),
-                formatted_installs=fmt(_format_int(installs_value)),
+                formatted_installs=fmt(_format_int(installs_value) if installs_value is not None else "—"),
+                download_label={
+                    "exact": "دقیق", "approximate": "تقریباً", "lower_bound": "حداقل",
+                    "unknown-quality": "دقت نامشخص", "unknown-value": "مقدار نامشخص", "invalid": "نامعتبر"
+                }[row["download_kind"]],
+                comments=fmt(_format_int(row["comment_count"]) if row["comment_count"] is not None else "—"),
                 rating_text=fmt(rating_text),
                 version=fmt(version),
                 updated=fmt(_format_date(row.get("last_update"))),
@@ -244,7 +290,6 @@ def create_report(db_path: Path, output: Path, limit: int = 500) -> int:
         ("__REPORT_SCRIPT__", script),
         ("__REPORT_COUNT__", fmt(_format_int(total))),
         ("__REPORT_CATEGORIES__", fmt(_format_int(len(categories)))),
-        ("__REPORT_INSTALLS__", fmt(_format_int(installs))),
         ("__REPORT_MEAN__", fmt("{:.1f}".format(mean))),
         ("__REPORT_MODE__", "دموی ساختگی · غیرواقعی" if is_demo else "گزارش داده‌های محلی"),
         ("__REPORT_CUTOFF__", fmt(cutoff)),
