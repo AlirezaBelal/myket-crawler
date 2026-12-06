@@ -88,7 +88,7 @@ def _iter_rows(db_path: Path, limit: int = 0, *, with_quality: bool = False) -> 
                 metadata = json.loads(record.pop("field_state_json", None) or "{}")
                 count = record["installation_count"]
                 if count is None:
-                    record["download_kind"] = "unknown-value"
+                    record["download_kind"] = "invalid" if metadata.get("installation_count", {}).get("kind") == "invalid" else "unknown-value"
                 elif type(count) is int and 0 <= count <= 2**53 - 1:
                     record["download_kind"] = metadata.get("installation_count", {}).get("kind", "unknown-quality")
                 else:
@@ -96,7 +96,8 @@ def _iter_rows(db_path: Path, limit: int = 0, *, with_quality: bool = False) -> 
                     record["download_kind"] = "invalid"
                 for field, maximum in (("average_score", 5), ("comment_count", 2**53 - 1)):
                     value = record[field]
-                    if not isinstance(value, (int, float)) or not 0 <= value <= maximum:
+                    types = (int, float) if field == "average_score" else (int,)
+                    if type(value) not in types or not 0 <= value <= maximum:
                         record[field] = None
             yield record
 

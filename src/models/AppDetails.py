@@ -129,19 +129,32 @@ class AppDetails:
             ).fetchone()
             field_states = json.loads(previous[0]) if previous else {}
             timestamp = self.observed_at.isoformat()
+            observed_fields = ("installation_count", "average_score", "comment_count", "last_update", "price")
+            stored = cursor.execute(
+                "SELECT installation_count, average_score, comment_count, last_update, price "
+                "FROM app_details WHERE package_name=? AND source=?", key
+            ).fetchone()
             values = {}
-            for field in ("installation_count", "average_score", "comment_count", "last_update", "price"):
+            for index, field in enumerate(observed_fields):
                 value = getattr(self, field)
-                kind = self.download_kind or "unknown-quality" if field == "installation_count" else "exact"
-                valid = value is not None and 0 <= value <= (5 if field == "average_score" else 2**53 - 1)
-                if not valid:
-                    values[field] = None
-                    continue
-                if kind not in {"exact", "approximate", "lower_bound", "unknown-quality"}:
-                    raise ValueError("Numeric observation has incompatible quality")
+                kind = (self.download_kind or "unknown-quality") if field == "installation_count" else "exact"
                 if field_states.get(field, {}).get("observed_at_utc", "") > timestamp:
                     values[field] = None
                     continue
+                maximum = 5 if field == "average_score" else 2**53 - 1
+                types = (int, float) if field == "average_score" else (int,)
+                valid = type(value) in types and 0 <= value <= maximum
+                if not valid:
+                    values[field] = None
+                    if stored is None or stored[index] is None:
+                        invalid = value is not None or (field == "installation_count" and kind == "invalid")
+                        field_states[field] = {
+                            "kind": "invalid" if invalid else "unknown-value",
+                            "observed_at_utc": timestamp,
+                        }
+                    continue
+                if kind not in {"exact", "approximate", "lower_bound", "unknown-quality"}:
+                    raise ValueError("Numeric observation has incompatible quality")
                 values[field] = value
                 field_states[field] = {"kind": kind, "observed_at_utc": timestamp}
             cursor.execute(
