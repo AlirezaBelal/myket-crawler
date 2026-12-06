@@ -28,7 +28,12 @@
         if (!(key in record)) throw new Error("ستون لازم در ردیف " + (index + 1) + " پیدا نشد: " + key);
       }
       const text = (key, max) => {
-        const value = record[key] == null ? "" : String(record[key]).trim();
+        const raw = record[key];
+        if (raw != null && typeof raw !== "string" && !(key === "last_update" && Number.isSafeInteger(raw))) {
+          throw new Error("مقدار متنی نامعتبر است.");
+        }
+        const value = raw == null ? "" : String(raw).trim();
+        if (/[\u0000\u202A-\u202E\u2066-\u2069]/u.test(value)) throw new Error("مقدار متنی نامعتبر است.");
         if (value.length > max) throw new Error("مقدار یکی از ستون‌ها بیش از حد طولانی است.");
         return value;
       };
@@ -104,6 +109,7 @@
     if (row.some((cell) => cell.trim() !== "")) rows.push(row);
     if (!rows.length) throw new Error("فایل CSV خالی است.");
     const headers = rows.shift().map((item) => item.trim());
+    if (headers.some((name) => !name)) throw new Error("نام ستون خالی است.");
     if (new Set(headers).size !== headers.length) throw new Error("نام ستون تکراری است.");
     for (const key of REQUIRED) if (!headers.includes(key)) throw new Error("ستون لازم پیدا نشد: " + key);
     if (rows.length > MAX_ROWS) throw new Error("حداکثر ۵۰۰۰ ردیف قابل پردازش است.");

@@ -73,8 +73,13 @@ def parse_price(value: str) -> Optional[int]:
     text = normalize_digits(value).strip()
     if text == "رایگان":
         return 0
-    match = re.fullmatch(r"(.+?)\s+تومان", text)
-    return parse_integer(match[1]) if match else None
+    match = re.fullmatch(r"(.+?)\s+(تومان|ریال)", text)
+    if not match:
+        return None
+    amount = parse_integer(match[1])
+    if amount is None or match[2] == "تومان":
+        return amount
+    return amount // 10 if amount % 10 == 0 else None
 
 
 def parse_last_update_to_epoch(value: str) -> Optional[int]:
